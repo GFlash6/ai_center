@@ -1,0 +1,18 @@
+# AI 中控台节点，作为当前用户的后台服务运行：
+#   systemctl --user enable --now agent-center
+#   journalctl --user -u agent-center -f
+# 没有登录也要保持运行（无桌面的机器）：sudo loginctl enable-linger $USER
+[Unit]
+Description=AI 中控台节点
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+ExecStart=@BIN@
+# 用户服务的 PATH 很短，补上常见的命令行程序位置；找不到的在 ~/.config/agent-center/config.json 的 bins 里指定
+Environment=PATH=%h/.local/bin:%h/bin:/usr/local/bin:/usr/bin:/bin
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=default.target

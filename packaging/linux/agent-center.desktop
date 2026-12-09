@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=AI 中控台
+Comment=查看和指挥本机的 AI Agent 会话
+Exec=@BIN@ --open
+Terminal=true
+Icon=utilities-terminal
+Categories=Development;

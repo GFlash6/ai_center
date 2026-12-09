@@ -22,7 +22,7 @@ POST_API = {f"/api/{m}": m for m in ("task", "send", "interrupt", "respond", "se
 
 class BaseHandler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
-    server_version = "AgentCenter/2.0"
+    server_version = "AgentCenter/2.0"  # center.py looks for this prefix to tell it is already running
 
     def log_message(self, fmt, *args):
         pass

@@ -15,7 +15,9 @@ This is not an officially supported client: Tencent may change or close the prot
 from __future__ import annotations
 
 import base64
+import hashlib
 import json
+import math
 import os
 import queue
 import random
@@ -30,6 +32,10 @@ import uuid
 from .wechat import chunks, plain
 
 BASE = "https://ilinkai.weixin.qq.com"
+CDN = "https://novac2c.cdn.weixin.qq.com/c2c"
+MAX_MEDIA = 25 * 1024 * 1024
+MEDIA_KIND = {2: "图片", 4: "文件", 5: "视频"}
+PENDING_TTL = 30 * 60             # a picture sent alone waits this long for the words that go with it
 PROTOCOL = "2.4.10"               # revision of the official channel this implements
 BOT_AGENT = "AgentCenter/1.0"
 STALE_TOKEN = -14
@@ -39,6 +45,27 @@ LOGIN_TTL = 480
 def _client_version(v: str) -> int:
     major, minor, patch = (int(x) for x in (v.split(".") + ["0", "0"])[:3])
     return ((major & 0xFF) << 16) | ((minor & 0xFF) << 8) | (patch & 0xFF)
+
+
+def aes_ecb(data: bytes, key: bytes, decrypt: bool) -> bytes:
+    """AES-128-ECB with PKCS7 padding, done by the openssl program (the standard library has no AES)."""
+    r = subprocess.run(["openssl", "enc", "-aes-128-ecb", "-K", key.hex(), "-nosalt"] + (["-d"] if decrypt else []),
+                       input=data, capture_output=True, timeout=60)
+    if r.returncode:
+        raise ValueError(f"openssl {'解密' if decrypt else '加密'}失败：{r.stderr.decode(errors='replace').strip()[:200]}")
+    return r.stdout
+
+
+def parse_key(item: dict, media: dict) -> bytes | None:
+    """Images may carry a hex key of their own; otherwise media.aes_key is base64 of 16 raw bytes or of 32 hex chars."""
+    if item.get("aeskey"):
+        return bytes.fromhex(item["aeskey"])
+    raw = base64.b64decode(media.get("aes_key") or "") if media.get("aes_key") else b""
+    if len(raw) == 16:
+        return raw
+    if len(raw) == 32:
+        return bytes.fromhex(raw.decode("ascii"))
+    return None
 
 
 def qr_svg(text: str) -> str:
@@ -54,7 +81,12 @@ class ClawBot:
         self.brain, self.cfg, self.save = brain, cfg, save
         self.sync_path = os.path.join(data_dir, "clawbot_sync.json")
         self.opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
-        self.base = (cfg.get("api_base") or BASE).rstrip("/")      # override only for tests
+        self.base = (cfg.get("api_base") or BASE).rstrip("/")      # overrides only for tests
+        self.cdn = (cfg.get("cdn_base") or CDN).rstrip("/")
+        self.pending: list[tuple[float, str]] = []                   # (time, attachment line) waiting for words
+        self.media_busy = threading.Semaphore(4)
+        self.downloads = 0
+        self.dl_cond = threading.Condition()
         self.lock = threading.Lock()
         self.seen: dict[str, float] = {}
         self.out: queue.Queue = queue.Queue()
@@ -268,29 +300,46 @@ class ClawBot:
         if m.get("context_token"):
             self.sync["ctx"] = m["context_token"]
             self._save_sync()
-        texts, other = [], []
+        texts, media = [], []
         for it in m.get("item_list") or []:
             t = it.get("type")
             if t == 1 and (it.get("text_item") or {}).get("text"):
                 texts.append(it["text_item"]["text"])
             elif t == 3:
                 v = (it.get("voice_item") or {}).get("text")
-                texts.append(v) if v else other.append("语音（没有识别出文字）")
-            elif t in (2, 4, 5):
-                other.append({2: "图片", 4: "文件", 5: "视频"}[t])
+                if v:
+                    texts.append(v)
+                else:
+                    self.out.put("这条语音没有识别出文字，请再说一次或打字。")
+            elif t in MEDIA_KIND:
+                media.append(it)
         text = "\n".join(x.strip() for x in texts if x.strip())
-        if not text:
-            if other:
-                self.out.put(f"暂时只能处理文字和语音，收到的是：{'、'.join(other)}")
+        if media:
+            with self.dl_cond:
+                self.downloads += 1
+            threading.Thread(target=self._receive_media, args=(media, text), daemon=True, name="clawbot-media").start()
             return
+        if text:
+            self._dispatch(text)
+
+    def _dispatch(self, text: str, refs: list[str] | None = None):
         if text in ("/stop", "停", "停止", "打断"):
             self.brain.interrupt()
             self.out.put("已打断大脑。")
             return
         if text in ("/clear", "清空"):
             self.brain.submit("/clear")
+            self.pending.clear()
             self.out.put("已清空大脑的对话。")
             return
+        # a picture sent just before belongs to these words (people send the screenshot, then say what to do)
+        with self.dl_cond:
+            self.dl_cond.wait_for(lambda: self.downloads == 0, timeout=60)
+            now = time.time()
+            refs = [r for ts, r in self.pending if now - ts < PENDING_TTL] + (refs or [])
+            self.pending.clear()
+        if refs:
+            text = text + "\n" + "\n".join(refs)
         busy = self.brain.busy
         try:
             self.brain.submit(text, via="wechat")
@@ -299,6 +348,55 @@ class ClawBot:
             return
         if busy:
             self.out.put("大脑还在处理上一件事，这条已排队。")
+
+    # ---- media in -------------------------------------------------------------------
+    def download(self, item: dict) -> tuple[str, bytes]:
+        """(file name, plaintext) of an image, file or video item."""
+        t = item.get("type")
+        body = item.get({2: "image_item", 4: "file_item", 5: "video_item"}[t]) or {}
+        media = body.get("media") or {}
+        url = media.get("full_url") or (f"{self.cdn}/download?encrypted_query_param={urllib.request.quote(media['encrypt_query_param'])}"
+                                         if media.get("encrypt_query_param") else "")
+        if not url:
+            raise ValueError("消息里没有下载地址")
+        declared = int(body.get("len") or body.get("video_size") or body.get("hd_size") or 0)
+        if declared > MAX_MEDIA:
+            raise ValueError(f"太大了（{declared // 1048576} MB，上限 25 MB）")
+        with self.media_busy, self.opener.open(urllib.request.Request(url), timeout=120) as f:
+            data = f.read(MAX_MEDIA + 64)
+        if len(data) > MAX_MEDIA + 32:
+            raise ValueError("太大了（上限 25 MB）")
+        key = parse_key(body, media)
+        if key:
+            data = aes_ecb(data, key, decrypt=True)
+        name = body.get("file_name") or {2: "微信图片", 5: "微信视频"}[t]
+        if "." not in name:
+            name += ".mp4" if t == 5 else (".png" if data[:8] == b"\x89PNG\r\n\x1a\n" else ".gif" if data[:4] == b"GIF8" else ".jpg")
+        return name, data
+
+    def _receive_media(self, items: list[dict], text: str):
+        refs, failed = [], []
+        try:
+            for it in items:
+                try:
+                    name, data = self.download(it)
+                    refs.append(self.brain.add_file(name, data, "微信"))
+                except Exception as e:
+                    failed.append(f"{MEDIA_KIND.get(it.get('type'), '附件')}：{e}")
+                    print(f"[ClawBot] 下载附件失败：{type(e).__name__}: {e}")
+        finally:
+            with self.dl_cond:
+                self.downloads -= 1
+                if not text:
+                    self.pending += [(time.time(), r) for r in refs]
+                self.dl_cond.notify_all()
+        if failed:
+            self.out.put("有附件没收下来：" + "；".join(failed))
+        if text:
+            self._dispatch(text, refs)
+        elif refs:
+            self.out.put(f"收到{'、'.join(MEDIA_KIND.get(it.get('type'), '附件') for it in items)}。接下来告诉我要拿它做什么"
+                         "（比如“让台式机上的 Claude 看看这个报错”）。")
 
     # ---- sending --------------------------------------------------------------------
     def _on_brain(self, role: str, text: str, via: str):
@@ -314,6 +412,53 @@ class ClawBot:
             code = r.get("errcode") or r.get("ret") or 0
             if code:
                 raise RuntimeError(f"{code} {r.get('errmsg', '')}")
+
+    def send_file(self, name: str, data: bytes, caption: str = ""):
+        """Encrypt, upload to the WeChat CDN and send as a picture (images) or a file (everything else)."""
+        if not (self.cfg.get("token") and self.cfg.get("owner")):
+            raise ValueError("微信 ClawBot 没有连接")
+        if len(data) > MAX_MEDIA:
+            raise ValueError("文件太大（上限 25 MB）")
+        lower = name.lower()
+        image = lower.endswith((".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp"))
+        key, filekey = os.urandom(16), os.urandom(16).hex()
+        base = self.cfg.get("base_url") or self.base
+        token = self.cfg.get("token")
+        up = self._call(base, "ilink/bot/getuploadurl", {
+            "filekey": filekey, "media_type": 1 if image else 3, "to_user_id": self.cfg["owner"],
+            "rawsize": len(data), "rawfilemd5": hashlib.md5(data).hexdigest(),
+            "filesize": math.ceil((len(data) + 1) / 16) * 16, "no_need_thumb": True, "aeskey": key.hex()}, token=token)
+        url = (up.get("upload_full_url") or "").strip() or (
+            f"{self.cdn}/upload?encrypted_query_param={urllib.request.quote(up['upload_param'])}&filekey={filekey}"
+            if up.get("upload_param") else "")
+        if not url:
+            raise RuntimeError(f"拿不到上传地址：{up.get('errcode') or up.get('ret')} {up.get('errmsg', '')}")
+        cipher = aes_ecb(data, key, decrypt=False)
+        for attempt in range(3):
+            try:
+                req = urllib.request.Request(url, data=cipher, method="POST", headers={"Content-Type": "application/octet-stream"})
+                with self.opener.open(req, timeout=120) as f:
+                    param = f.headers.get("x-encrypted-param")
+                if not param:
+                    raise RuntimeError("CDN 没有返回 x-encrypted-param")
+                break
+            except urllib.error.HTTPError as e:
+                if 400 <= e.code < 500 or attempt == 2:
+                    raise RuntimeError(f"上传失败 HTTP {e.code}：{e.headers.get('x-error-message') or ''}") from None
+            except (OSError, urllib.error.URLError):
+                if attempt == 2:
+                    raise
+        ref = {"encrypt_query_param": param, "aes_key": base64.b64encode(key.hex().encode()).decode(), "encrypt_type": 1}
+        item = ({"type": 2, "image_item": {"media": ref, "mid_size": len(cipher)}} if image else
+                {"type": 4, "file_item": {"media": ref, "file_name": name, "len": str(len(data))}})
+        if caption:
+            self.send(caption)
+        r = self._call(base, "ilink/bot/sendmessage", {"msg": {
+            "from_user_id": "", "to_user_id": self.cfg["owner"], "client_id": f"ac-{uuid.uuid4().hex[:16]}",
+            "message_type": 2, "message_state": 2, "item_list": [item], "context_token": self.sync.get("ctx") or None}}, token=token)
+        code = r.get("errcode") or r.get("ret") or 0
+        if code:
+            raise RuntimeError(f"{code} {r.get('errmsg', '')}")
 
     def _sender(self):
         while True:

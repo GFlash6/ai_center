@@ -6,8 +6,11 @@ the node's own policy (allowed directories, highest permission mode): the gatewa
 """
 from __future__ import annotations
 
+import base64
+import mimetypes
 import os
 import platform
+import re
 import socket
 
 from .drivers import HUB_COMMANDS, MODE_ALIASES, MODES, Drivers
@@ -15,6 +18,10 @@ from .model import Store
 from .sources import Watcher
 
 MODE_RANK = {m: i for i, m in enumerate(MODES)}     # readonly < ask < auto < full
+MAX_READ = 25 * 1024 * 1024
+# Never sent off the computer, even from an allowed directory.
+SECRET_PARTS = re.compile(r"^(\.ssh|\.gnupg|\.aws|\.kube|\.docker|\.password-store|\.env(\..*)?|id_(rsa|dsa|ecdsa|ed25519)(\.pub)?|"
+                          r".*\.(pem|key|p12|pfx|keystore|kdbx)|credentials.*|secrets?(\..*)?|\.netrc|\.npmrc|\.pypirc|config\.json)$", re.I)
 
 
 class Api:
@@ -64,6 +71,23 @@ class Api:
             raise ValueError("会话不存在")
         self._check_dir(cwd)
 
+    def _read_file(self, path: str) -> dict:
+        """A file for the gateway to pass on (e.g. to your WeChat): allowed directories only, no secrets."""
+        real = os.path.realpath(os.path.expanduser(path or ""))
+        self._check_dir(real)
+        rel = os.path.relpath(real, next(d for d in self.allow_dirs if real == d or real.startswith(d.rstrip(os.sep) + os.sep)))
+        if any(SECRET_PARTS.match(part) for part in re.split(r"[\\/]", rel)):
+            raise ValueError(f"这个文件看起来是密钥或配置，不允许远程取走：{path}")
+        if not os.path.isfile(real):
+            raise ValueError(f"文件不存在：{path}")
+        size = os.path.getsize(real)
+        if size > MAX_READ:
+            raise ValueError(f"文件太大（{size // 1048576} MB，上限 25 MB）：{path}")
+        with open(real, "rb") as f:
+            data = f.read()
+        return {"name": os.path.basename(real), "size": size, "path": real,
+                "mime": mimetypes.guess_type(real)[0] or "application/octet-stream", "data": base64.b64encode(data).decode()}
+
     # ---- operations -------------------------------------------------------
     def call(self, method: str, p: dict, remote: bool = False) -> dict:
         d = self.drivers
@@ -104,6 +128,8 @@ class Api:
             return {"keys": keys, "errors": errors}
         if method == "upload":
             return d.upload(p.get("name", ""), p.get("mime", ""), p.get("data", ""))
+        if method == "read_file":
+            return self._read_file(p.get("path", ""))
 
         key = p.get("key", "")
         if remote:

@@ -1,0 +1,13 @@
+#!/bin/sh
+set -e
+if [ "$1" = configure ]; then
+  cat <<MSG
+
+AI 中控台已安装。
+  前台运行：   agent-center --open
+  后台常驻：   systemctl --user enable --now agent-center   （每个要用的用户执行一次，不要加 sudo）
+  升级后：     systemctl --user restart agent-center
+  配置目录：   ~/.config/agent-center/
+
+MSG
+fi

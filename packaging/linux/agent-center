@@ -1,0 +1,4 @@
+#!/bin/sh
+# AI 中控台：用随包的 Python 运行。配置在 ~/.config/agent-center/
+HERE=$(dirname "$(readlink -f "$0")")
+exec "$HERE/python/bin/python3" -I "$HERE/app/center.py" "$@"

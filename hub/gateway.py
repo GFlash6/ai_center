@@ -25,7 +25,7 @@ from .server import GET_API, POST_API, WEB_DIR, BaseHandler
 
 SESSION_DAYS = 30
 LOGIN_FAILS, LOGIN_LOCK = 5, 15 * 60
-CALL_TIMEOUT = {"task": 120, "upload": 120, "session": 60}
+CALL_TIMEOUT = {"task": 120, "upload": 120, "read_file": 120, "session": 60}
 
 
 # ------------------------------------------------------------------ secrets
@@ -274,7 +274,7 @@ class Gateway:
             return cb.login_status()
         if method == "options":
             return self._node(p.get("node", "")).call("options", {"agent": p.get("agent", "")})
-        if method in ("task", "upload"):
+        if method in ("task", "upload", "read_file"):
             node = self._node(p.pop("node", ""))
             r = node.call(method, p)
             if method == "task":
