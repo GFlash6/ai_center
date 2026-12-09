@@ -4,7 +4,18 @@ const TOKEN = window.CENTER_TOKEN;
 const $ = (s) => document.querySelector(s);
 const STATUS = { waiting: "等待确认", busy: "运行中", failed: "失败", idle: "在线空闲", done: "已结束" };
 const AGENT = { claude: "Claude", codex: "Codex", agy: "Antigravity", brain: "大脑" };
-const BRAIN_COMMANDS = [{ name: "clear", hint: "", desc: "清空大脑的对话和关注列表" }, { name: "stop", hint: "", desc: "打断大脑" }];
+const BRAIN_COMMANDS = [
+  { name: "进", hint: "关键词", desc: "直连某个会话（序号、标题片段、电脑名都行）" },
+  { name: "退", hint: "", desc: "退出直连，回到大脑" },
+  { name: "会话", hint: "", desc: "列出最近的会话" },
+  { name: "历史", hint: "", desc: "直连时：再看最近 10 轮" },
+  { name: "允许", hint: "[序号]", desc: "直连时：允许它的权限请求" },
+  { name: "拒绝", hint: "[序号] [理由]", desc: "直连时：拒绝它的权限请求" },
+  { name: "停", hint: "", desc: "打断（直连时打断那个 Agent）" },
+  { name: "状态", hint: "", desc: "现在是大脑还是直连" },
+  { name: "清空", hint: "", desc: "清空大脑的对话和关注列表" },
+  { name: "帮助", hint: "", desc: "命令说明" },
+];
 const isBrain = (s) => s?.agent === "brain";
 const SURFACE = {
   "claude-vscode": "VS Code", cli: "终端", "sdk-cli": "命令行", "sdk-ts": "SDK", "sdk-py": "SDK",
@@ -331,10 +342,12 @@ function renderHead() {
   const brain = isBrain(s);
   for (const id of ["#replyModel", "#replyEffort", "#replyMode", "#attachBtn", "#copyCmd"]) $(id).hidden = brain;
   if (brain) {
-    $("#sMeta").innerHTML = `<span>根据你的话给各台电脑的 Agent 派活、跟进，并汇报结果</span>` +
+    $("#sMeta").innerHTML = (s.direct ? `<span style="color:var(--waiting)">● 直连中：${esc(s.direct)}（/退 回到大脑）</span>`
+      : `<span>根据你的话给各台电脑的 Agent 派活、跟进，并汇报结果</span>`) +
       (s.watching ? `<span>正在关注 ${s.watching} 个会话</span>` : "") + `<span>更新于 ${ago(s.updated)}</span>`;
     $("#closeBtn").hidden = true;
-    $("#composerNote").textContent = s.status === "busy" ? "大脑正在处理。现在发的消息会排队，等这一轮结束后处理；要停下点「打断」。" : "";
+    $("#composerNote").textContent = s.direct ? `直连中：消息直接发给「${s.direct}」，不经过大脑。/退 回到大脑。`
+      : s.status === "busy" ? "大脑正在处理。现在发的消息会排队，等这一轮结束后处理；要停下点「打断」。" : "";
     $("#interruptBtn").hidden = s.status !== "busy";
     $("#sendBtn").textContent = s.status === "busy" ? "排队发送" : "发送";
     $("#sendBtn").disabled = state.sending;
@@ -452,7 +465,7 @@ function appendMessages(msgs, initial = false) {
       t.insertAdjacentHTML("beforeend", `<details class="tool-row"><summary><span class="tool-name">⚙ ${esc(m.name || "tool")}</span><span class="tool-desc">${esc(first)}</span><span class="card-time">${clock(m.ts)}</span></summary><div class="tool-body">${esc(m.text)}</div></details>`);
       continue;
     }
-    const who = role === "user" ? "你" : (AGENT[state.sessions.get(state.selected)?.agent] || "AI");
+    const who = role === "user" ? "你" : (m.who || AGENT[state.sessions.get(state.selected)?.agent] || "AI");
     if (role === "system") {
       t.insertAdjacentHTML("beforeend", `<div class="msg system">— ${esc(m.text).replace(/\n/g, "<br>")} —</div>`);
     } else if (role === "meta") {

@@ -57,7 +57,7 @@ check_imports() {  # 用随包的 Python 跑一次 --version（它在所有 impo
 slim_python() {  # 去掉用不到的部分：图形界面、pip、测试、头文件
   local p=$1 lib
   lib=$(echo "$p"/lib/python3.*)
-  rm -rf "$p/include" "$p/share" "$p"/lib/itcl* "$p"/lib/tcl* "$p"/lib/tk* "$p"/lib/libtcl* "$p"/lib/libtk* \
+  rm -rf "$p/include" "$p/share" "$p"/lib/itcl* "$p"/lib/thread* "$p"/lib/tcl* "$p"/lib/tk* "$p"/lib/libtcl* "$p"/lib/libtk* \
          "$lib"/{idlelib,tkinter,turtledemo,ensurepip,test,lib2to3,turtle.py} "$lib"/site-packages/* \
          "$lib"/lib-dynload/_tkinter* "$lib"/config-* \
          "$p"/bin/{pip*,idle*,pydoc*,2to3*,python3*-config}

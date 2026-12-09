@@ -128,11 +128,13 @@ class LLM:
     def key(self) -> str:
         return self.cfg.get("api_key") or os.environ.get(self.cfg.get("api_key_env") or "", "")
 
-    def chat(self, messages: list[dict], on_text, cancel: threading.Event) -> dict:
+    def chat(self, messages: list[dict], on_text, cancel: threading.Event, tools=TOOLS) -> dict:
         if not self.key:
             raise LLMError(f"没有 API Key：设置环境变量 {self.cfg.get('api_key_env')}，或运行 python3 gateway.py brain --key")
-        body = {"model": self.cfg["model"], "messages": messages, "tools": TOOLS, "tool_choice": "auto",
+        body = {"model": self.cfg["model"], "messages": messages,
                 "stream": True, "stream_options": {"include_usage": True}, **(self.cfg.get("extra") or {})}
+        if tools:
+            body.update(tools=tools, tool_choice="auto")
         data = json.dumps(body, ensure_ascii=False).encode("utf-8")
         for attempt in range(4):
             req = urllib.request.Request(self.cfg["base_url"].rstrip("/") + "/chat/completions", data=data, headers={
@@ -229,6 +231,8 @@ class Brain:
         self.error = ""
         self.turn_via = "web"                # where the input of the current turn came from: web / wechat / event
         self.listeners: list = []            # fn(role, text, via) for assistant and error messages, e.g. WeChat
+        from .direct import Direct
+        self.direct = Direct(self, getattr(self, "_direct_saved", None))
         threading.Thread(target=self._worker, daemon=True, name="brain").start()
 
     # ---- persistence ------------------------------------------------------
@@ -244,11 +248,13 @@ class Brain:
         self.usage = {**d.get("usage", {}), "model": self.cfg["model"]}
         self.watch = d.get("watch", {})
         self.files = d.get("files", {})
+        self._direct_saved = d.get("direct")
 
     def _save(self):
         with self.lock:
             d = {"context": self.context[-400:], "display": self.display[-600:], "seq": self.seq, "gen": self.gen,
-                 "updated": self.updated, "usage": self.usage, "watch": self.watch, "files": self.files}
+                 "updated": self.updated, "usage": self.usage, "watch": self.watch, "files": self.files,
+                 "direct": self.direct.export() if getattr(self, "direct", None) else getattr(self, "_direct_saved", None)}
         tmp = self.path + ".tmp"
         fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
         with os.fdopen(fd, "w", encoding="utf-8") as f:
@@ -265,7 +271,8 @@ class Brain:
                     "updated": self.updated, "lastUser": clip(last_user, 200), "lastReply": clip(last_reply, 300),
                     "count": self.seq, "gen": self.gen, "error": clip(self.error, 400), "drv": None, "pending": [],
                     "usage": dict(self.usage), "node": "brain", "nodeLabel": "大脑", "nodeOnline": True,
-                    "watching": len(self.watch)}
+                    "watching": len(self.watch),
+                    "direct": self.direct.label if getattr(self, "direct", None) else ""}
 
     def session(self) -> dict:
         with self.lock:
@@ -274,7 +281,7 @@ class Brain:
     def _publish(self):
         self.gw.publish("upsert", {"sessions": [self.summary()]})
 
-    def _show(self, role: str, text: str, **extra) -> dict:
+    def _show(self, role: str, text: str, push_via: str | None = None, **extra) -> dict:
         with self.lock:
             msg = {"seq": self.seq, "role": role, "text": text, "ts": now_ms()}
             msg.update({k: v for k, v in extra.items() if v not in (None, "")})
@@ -283,9 +290,13 @@ class Brain:
             self.updated = msg["ts"]
         self.gw.publish("msgs", {"key": KEY, "gen": self.gen, "msgs": [msg]})
         if role in ("assistant", "error"):
+            via = push_via or self.turn_via
+            direct = getattr(self, "direct", None)
+            if direct and direct.active and not extra.get("who"):
+                text = "【大脑】" + text          # while you talk to a session directly, mark what the brain says
             for fn in self.listeners:
                 try:
-                    fn(role, text, self.turn_via)
+                    fn(role, text, via)
                 except Exception as e:
                     print(f"[大脑] 推送失败：{type(e).__name__}: {e}")
         return msg
@@ -299,16 +310,31 @@ class Brain:
             self.stream = ""
             self.gw.publish("stream", {"key": KEY, "end": True})
 
+    def say(self, text: str, via: str, who: str = "中控"):
+        """A reply that is not the brain's own thinking: command answers, or a directly connected agent."""
+        self._show("assistant", text, push_via=via, who=who)
+
+    def note(self, text: str):
+        """Something the brain should know at its next turn, without starting one."""
+        with self.lock:
+            self.context.append({"role": "user", "content": f"[系统事件，不是用户发的消息]\n{text}"})
+        self._show("system", text)
+
     # ---- input ------------------------------------------------------------
     def submit(self, text: str, via: str = "web") -> dict:
         text = (text or "").strip()
         if not text:
             raise ValueError("消息是空的")
+        if self.direct.handle(text, via):
+            return {"key": KEY, "direct": True}
         cmd = text.split()[0].lower()
-        if cmd == "/stop":
+        if cmd in ("/stop", "/停", "停", "停止", "打断"):
+            was = self.busy or not self.inbox.empty()
             self.interrupt()
+            if via != "web":
+                self.say("已打断大脑。" if was else "大脑现在没在忙。", via)
             return {"key": KEY}
-        if cmd == "/clear":
+        if cmd in ("/clear", "/清空", "清空"):
             self.interrupt()
             with self.lock:
                 self.context, self.display, self.seq, self.watch = [], [], 0, {}
@@ -317,14 +343,16 @@ class Brain:
                 self.usage = {"model": self.cfg["model"]}
             self._save()
             self._show("system", "已清空大脑的对话和关注列表")
+            if via != "web":
+                self.say("已清空大脑的对话。", via)
             self._publish()
             return {"key": KEY}
         if text.startswith("/"):
-            raise ValueError("大脑只支持 /clear 和 /stop")
+            raise ValueError(f"没有 {cmd} 这个命令。发 /帮助 看可用的命令")
         self._show("user", text, via="微信" if via == "wechat" else None)
         self.inbox.put(("user", text, via))
         self._publish()
-        return {"key": KEY}
+        return {"key": KEY, "queued": True}
 
     def interrupt(self):
         drained = 0

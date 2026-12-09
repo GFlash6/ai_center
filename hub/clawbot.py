@@ -36,6 +36,12 @@ CDN = "https://novac2c.cdn.weixin.qq.com/c2c"
 MAX_MEDIA = 25 * 1024 * 1024
 MEDIA_KIND = {2: "图片", 4: "文件", 5: "视频"}
 PENDING_TTL = 30 * 60             # a picture sent alone waits this long for the words that go with it
+# WeChat lets the bot send at most this many messages per message you send it (each reply token is good for 10;
+# after that sendmessage answers ret -2 "prepare failed", with or without a token). The last one is kept for
+# telling you so; what does not fit waits in a backlog that goes out, merged, after your next message.
+REPLY_QUOTA = 10
+QUOTA_FULL = -2
+BACKLOG_MAX = 40
 PROTOCOL = "2.4.10"               # revision of the official channel this implements
 BOT_AGENT = "AgentCenter/1.0"
 STALE_TOKEN = -14
@@ -298,8 +304,16 @@ class ClawBot:
             print(f"[ClawBot] 忽略非本人消息 {sender[:6]}…")
             return
         if m.get("context_token"):
-            self.sync["ctx"] = m["context_token"]
-            self._save_sync()
+            with self.lock:
+                fresh = m["context_token"] != self.sync.get("ctx")
+                self.sync["ctx"] = m["context_token"]
+                if fresh:
+                    self.sync.update(used=0, told=False)
+                backlog = self.sync.pop("backlog", []) if fresh else []
+                self._save_sync()
+            if backlog:                  # what could not be sent before goes out first, merged
+                self.out.put(f"你不在时有 {len(backlog)} 条消息没能发出（微信限制每条消息最多回 {REPLY_QUOTA} 条），补发如下：\n\n"
+                             + "\n\n———\n\n".join(backlog))
         texts, media = [], []
         for it in m.get("item_list") or []:
             t = it.get("type")
@@ -323,15 +337,6 @@ class ClawBot:
             self._dispatch(text)
 
     def _dispatch(self, text: str, refs: list[str] | None = None):
-        if text in ("/stop", "停", "停止", "打断"):
-            self.brain.interrupt()
-            self.out.put("已打断大脑。")
-            return
-        if text in ("/clear", "清空"):
-            self.brain.submit("/clear")
-            self.pending.clear()
-            self.out.put("已清空大脑的对话。")
-            return
         # a picture sent just before belongs to these words (people send the screenshot, then say what to do)
         with self.dl_cond:
             self.dl_cond.wait_for(lambda: self.downloads == 0, timeout=60)
@@ -342,11 +347,11 @@ class ClawBot:
             text = text + "\n" + "\n".join(refs)
         busy = self.brain.busy
         try:
-            self.brain.submit(text, via="wechat")
+            r = self.brain.submit(text, via="wechat")
         except ValueError as e:
             self.out.put(str(e))
             return
-        if busy:
+        if busy and r.get("queued"):
             self.out.put("大脑还在处理上一件事，这条已排队。")
 
     # ---- media in -------------------------------------------------------------------
@@ -403,15 +408,45 @@ class ClawBot:
         if via in ("wechat", "event") and self.cfg.get("token") and self.cfg.get("owner"):
             self.out.put(plain(text) if role == "assistant" else "⚠ " + plain(text))
 
+    def _send_item(self, item: dict) -> int:
+        r = self._call(self.cfg.get("base_url") or self.base, "ilink/bot/sendmessage", {"msg": {
+            "from_user_id": "", "to_user_id": self.cfg["owner"], "client_id": f"ac-{uuid.uuid4().hex[:16]}",
+            "message_type": 2, "message_state": 2, "item_list": [item],
+            "context_token": self.sync.get("ctx") or None}}, token=self.cfg.get("token"))
+        code = r.get("errcode") or r.get("ret") or 0
+        if code and code != QUOTA_FULL:
+            raise RuntimeError(f"{code} {r.get('errmsg', '')}")
+        if not code:
+            with self.lock:
+                self.sync["used"] = self.sync.get("used", 0) + 1
+                self._save_sync()
+        return code
+
+    def _hold(self, text: str):
+        """Keep a message for after your next one, and (once) use the last slot to say so."""
+        with self.lock:
+            backlog = self.sync.setdefault("backlog", [])
+            backlog.append(text)
+            del backlog[:-BACKLOG_MAX]
+            tell = not self.sync.get("told") and self.sync.get("used", 0) < REPLY_QUOTA
+            self.sync["told"] = True
+            self._save_sync()
+        if tell:
+            note = (f"（微信限制：你每发一条消息，我最多能回 {REPLY_QUOTA} 条，这次的额度用完了。"
+                    "后面的通知先存着，你随便发一条消息就会补发给你。）")
+            if self._send_item({"type": 1, "text_item": {"text": note}}) == QUOTA_FULL:
+                print("[ClawBot] 额度已满，提示也没发出去")
+            self.brain._show("system", "微信回复额度用完，之后的通知会在你下次发微信消息时补发")
+
     def send(self, text: str):
-        for part in chunks(text):
-            r = self._call(self.cfg.get("base_url") or self.base, "ilink/bot/sendmessage", {"msg": {
-                "from_user_id": "", "to_user_id": self.cfg["owner"], "client_id": f"ac-{uuid.uuid4().hex[:16]}",
-                "message_type": 2, "message_state": 2, "item_list": [{"type": 1, "text_item": {"text": part}}],
-                "context_token": self.sync.get("ctx") or None}}, token=self.cfg.get("token"))
-            code = r.get("errcode") or r.get("ret") or 0
-            if code:
-                raise RuntimeError(f"{code} {r.get('errmsg', '')}")
+        parts = chunks(text)
+        for i, part in enumerate(parts):
+            if self.sync.get("used", 0) >= REPLY_QUOTA - 1 or self.sync.get("told"):
+                return self._hold("\n".join(parts[i:]))
+            if self._send_item({"type": 1, "text_item": {"text": part}}) == QUOTA_FULL:
+                with self.lock:
+                    self.sync["used"] = REPLY_QUOTA     # the server's count says we are out
+                return self._hold("\n".join(parts[i:]))
 
     def send_file(self, name: str, data: bytes, caption: str = ""):
         """Encrypt, upload to the WeChat CDN and send as a picture (images) or a file (everything else)."""
@@ -451,14 +486,12 @@ class ClawBot:
         ref = {"encrypt_query_param": param, "aes_key": base64.b64encode(key.hex().encode()).decode(), "encrypt_type": 1}
         item = ({"type": 2, "image_item": {"media": ref, "mid_size": len(cipher)}} if image else
                 {"type": 4, "file_item": {"media": ref, "file_name": name, "len": str(len(data))}})
+        if self.sync.get("used", 0) + (2 if caption else 1) > REPLY_QUOTA - 1 or self.sync.get("told"):
+            raise ValueError(f"微信回复额度用完了（每条消息最多回 {REPLY_QUOTA} 条）。在微信里发任意一条消息后再让我发")
         if caption:
             self.send(caption)
-        r = self._call(base, "ilink/bot/sendmessage", {"msg": {
-            "from_user_id": "", "to_user_id": self.cfg["owner"], "client_id": f"ac-{uuid.uuid4().hex[:16]}",
-            "message_type": 2, "message_state": 2, "item_list": [item], "context_token": self.sync.get("ctx") or None}}, token=token)
-        code = r.get("errcode") or r.get("ret") or 0
-        if code:
-            raise RuntimeError(f"{code} {r.get('errmsg', '')}")
+        if self._send_item(item) == QUOTA_FULL:
+            raise ValueError("微信回复额度用完了。在微信里发任意一条消息后再让我发")
 
     def _sender(self):
         while True:

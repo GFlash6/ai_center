@@ -142,9 +142,10 @@ def cmd_add_node(a):
     uplink = {"url": f"wss://{cfg['public']}/node", "node": a.name, "token": token, "ca": "ca.crt",
               "label": a.label or a.name, "allow_dirs": ["~"], "max_mode": "auto"}
     print(f"已登记「{a.label or a.name}」。网关正在运行的话要重启一下才生效。\n\n"
-          f"在那台电脑上：\n"
-          f"  1. 把 {os.path.join(GW_DIR, 'ca.crt')} 复制到它的 center/data/ca.crt\n"
-          f"  2. 在它的 center/data/config.json 里加上（令牌只显示这一次）：\n\n"
+          f"那台电脑的配置目录：用安装包装的在 ~/.config/agent-center/（Linux）或 %APPDATA%\\AgentCenter\\（Windows），"
+          f"直接用源码跑的在 center/data/。启动时第一行也会显示。\n"
+          f"  1. 把 {os.path.join(GW_DIR, 'ca.crt')} 复制到配置目录，文件名 ca.crt\n"
+          f"  2. 在配置目录的 config.json 里加上（令牌只显示这一次）：\n\n"
           + json.dumps({"uplink": uplink}, ensure_ascii=False, indent=2))
 
 

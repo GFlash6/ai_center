@@ -116,18 +116,12 @@ class WeChat:
         if not bound:
             return reply(self._bind(user, text))
         t = text.strip()
-        if t in ("/stop", "停", "停止", "打断"):
-            self.brain.interrupt()
-            return reply("已打断大脑。")
-        if t in ("/clear", "清空"):
-            self.brain.submit("/clear")
-            return reply("已清空大脑的对话。")
         busy = self.brain.busy
         try:
-            self.brain.submit(t, via="wechat")
+            r = self.brain.submit(t, via="wechat")
         except ValueError as e:
             return reply(str(e))
-        return reply("大脑还在处理上一件事，这条已排队。") if busy else "success"
+        return reply("大脑还在处理上一件事，这条已排队。") if busy and r.get("queued") else "success"
 
     def _bind(self, user: str, text: str) -> str:
         m = re.fullmatch(r"\s*绑定\s*([A-Za-z0-9]{6,16})\s*", text)

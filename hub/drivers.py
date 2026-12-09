@@ -15,6 +15,7 @@ import glob
 import json
 import mimetypes
 import os
+import platform
 import re
 import shutil
 import sys
@@ -60,7 +61,8 @@ def find_bins(config: dict) -> dict[str, str | None]:
     bins = config.get("bins") or {}
     win = os.name == "nt"
     exe = ".exe" if win else ""
-    plat = {"win32": "windows-x86_64", "darwin": "macos-aarch64"}.get(sys.platform, "linux-x86_64")
+    arch = {"amd64": "x86_64", "x64": "x86_64", "arm64": "aarch64"}.get(platform.machine().lower(), platform.machine().lower())
+    plat = {"win32": "windows", "darwin": "macos"}.get(sys.platform, "linux") + "-" + arch
     agy_home = home(f".gemini/bin/agy{exe}")
     return {
         # The VS Code extensions ship newer CLIs than the ones on PATH; prefer them.

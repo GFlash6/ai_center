@@ -11,6 +11,31 @@ python3 center.py --port 9000   # 换端口
 
 有好几台电脑、想用手机看和管？在 VPS 上跑一个网关，各台电脑主动连上去，见下面的[多台电脑和手机](#多台电脑和手机)。
 
+## 安装包（个人电脑）
+
+不想装 Python 也可以用安装包，里面自带 Python 3.14。这些包只含个人电脑这一端，不含网关。
+
+| 系统 | 文件 | 安装 |
+| --- | --- | --- |
+| Debian / Ubuntu 等，x86_64 | `agent-center_<版本>_amd64.deb` | `sudo apt install ./agent-center_<版本>_amd64.deb` |
+| Debian / Ubuntu / 树莓派 OS 等，ARM64 | `agent-center_<版本>_arm64.deb` | 同上 |
+| 其他 Linux，x86_64 / ARM64 | `agent-center-<版本>-linux-<架构>.tar.gz` | 解压后运行 `./install.sh`，不需要 root，装到 `~/.local` |
+| Windows 10/11 x64 | `AgentCenter-<版本>-windows-x64-setup.exe` | 双击安装，不需要管理员权限 |
+
+装好之后：
+
+- **Linux**：`agent-center --open` 在前台运行。想在后台常驻，就执行 `systemctl --user enable --now agent-center`，每个用户执行一次，不要加 sudo。没有桌面、不登录也要一直运行的机器，再执行 `sudo loginctl enable-linger $USER`。升级后执行 `systemctl --user restart agent-center`。
+- **Windows**：从开始菜单打开「AI 中控台」。运行时有一个最小化的窗口，关掉这个窗口就是退出。安装时可以勾选「登录 Windows 时自动在后台启动」。卸载在「设置 → 应用」里。
+- **配置目录**：安装版不把配置放在程序旁边，而是放在这里：Linux 是 `~/.config/agent-center/`，Windows 是 `%APPDATA%\AgentCenter\`。下文说的 `data/config.json`、`data/ca.crt`，安装版都放到这个目录。启动时第一行会显示配置目录的位置。
+- 用后台服务运行时 PATH 很短，可能找不到装在别处的 `claude`、`codex`。这时在 `config.json` 的 `bins` 里写上它们的完整路径。
+
+自己打包，在 Linux 上执行（需要 curl、dpkg-deb；Windows 安装程序要用 makensis，本机没有时用 Docker）：
+
+```bash
+packaging/build.sh                    # 全部，产物在 dist/
+packaging/build.sh linux-arm64        # 只打一种：linux-x64 / linux-arm64 / windows
+```
+
 ## 怎么连接各个 Agent
 
 | Agent | 看会话（被动读取） | 指挥会话（中控常驻连接） |
@@ -112,8 +137,8 @@ python3 gateway.py                            # 运行；长期运行用 deploy/
 
 ### 2. 每台电脑（节点）
 
-1. 把 VPS 上的 `data/gateway/ca.crt` 复制到这台电脑的 `center/data/ca.crt`。
-2. 把 `add-node` 打印的那段配置并入 `center/data/config.json`：
+1. 把 VPS 上的 `data/gateway/ca.crt` 复制到这台电脑的 `center/data/ca.crt`（安装版放到[配置目录](#安装包个人电脑)）。
+2. 把 `add-node` 打印的那段配置并入 `center/data/config.json`（安装版同样放到配置目录）：
 
    ```json
    {
@@ -129,7 +154,7 @@ python3 gateway.py                            # 运行；长期运行用 deploy/
    }
    ```
 
-3. 重启 `center.py`（Windows 上双击 `start-windows.bat`）。日志里出现 `[网关] 已连接` 就好了。
+3. 重启 `center.py`（Windows 上双击 `start-windows.bat`；安装版重启 `agent-center` 或开始菜单里的「AI 中控台」）。日志里出现 `[网关] 已连接` 就好了。
 
 `allow_dirs` 和 `max_mode` 是**这台电脑自己的底线**，网关和网页都改不了：
 
@@ -195,6 +220,38 @@ cd /opt/center && sudo -u center python3.11 gateway.py clawbot && systemctl rest
 - 实现方式：网关直接实现了腾讯给 OpenClaw 用的微信渠道协议，所以不用装 OpenClaw 和 Node。请求里如实声明自己是 `AgentCenter/1.0`。**这不是官方支持的客户端**：腾讯随时可能改协议或限制使用，到时候换用下面的测试号。
 - 关闭：`sudo -u center python3.11 gateway.py clawbot --off`，会同时清除登录。
 
+### 直连模式：绕过大脑，直接和某个会话对话
+
+在微信或网页的大脑对话框里都能用：
+
+| 命令 | 作用 |
+| --- | --- |
+| `/进 关键词`（`/进入` `/go`） | 进入直连。关键词可以是 `/会话` 列表里的序号、标题片段、电脑名、Agent 名、目录名。先在本地按关键词打分，没有匹配上再交给大脑的模型猜；对得上多个时列出候选，再用 `/进 序号` 选 |
+| `/退`（`/退出` `/back`） | 回到大脑 |
+| `/会话`（`/ls`） | 列出最近的会话 |
+| `/历史` | 再看一遍最近 10 轮 |
+| `/停` | 直连时打断那个 Agent，平时打断大脑 |
+| `/允许 [序号]`、`/拒绝 [序号] [理由]` | 答复直连会话的权限确认（只对当前直连的会话有效） |
+| `/状态`、`/帮助` | 当前模式；命令说明 |
+
+- 进入后，先给你看最近 10 轮对话，再提示"已进入 电脑 · Agent · 标题"。
+- 之后的普通消息不经过大脑，原样发给该会话，附带的图片也一起转交。它的回复原样转回来：1.5 秒内连续到达的几段合并成一条。
+- 需要确认时，会把要执行的内容和 `/允许` `/拒绝` 的用法一起发过来。
+- 每一轮结束提示"✅"并附上耗时，失败时提示"❌"。
+- 直连期间，`/` 开头的消息都由中控处理，不会发给 Agent。
+- 大脑对其他会话的汇报照常推送，前面带【大脑】。
+
+状态规则：
+
+| 情况 | 行为 |
+| --- | --- |
+| 本轮完成或失败 | 只提示，不退出直连 |
+| 会话被删除 | 自动退出 |
+| 网关重启 | 保持直连。电脑还没重新连上时，发出的消息会提示稍后再发 |
+| 超过 1 小时没说话 | 下一条照常转发，但先提醒你仍在直连 |
+| 超过 12 小时没说话 | 下一条消息到来时先自动退出，告诉你一声，再把这条交给大脑。不会主动发消息打扰你 |
+| 退出时 | 在大脑那里留一条记录，大脑接着聊时知道你刚才和谁说了什么 |
+
 ### 6. 微信公众号测试号（备选）
 
 用微信公众号的**接口测试号**（免费、官方接口、不会封号）跟大脑对话：在微信里给测试号发消息就是在跟大脑说话。大脑的回复会推到微信，任务完成、需要确认时的汇报也会推。网页上聊的内容不会推到微信。
@@ -242,6 +299,7 @@ cd /opt/center && sudo -u center python3.11 gateway.py clawbot && systemctl rest
 
 ```text
 center.py         节点入口（每台电脑）
+packaging/        个人电脑端的安装包：build.sh、Linux 启动脚本和服务、Windows 安装程序
 gateway.py        网关入口（VPS）：init / add-node / remove-node / passwd / 运行
 hub/model.py      会话模型、状态计算、事件推送
 hub/sources.py    读取 Claude / Codex 会话文件（增量跟随）
@@ -253,6 +311,7 @@ hub/ws.py         标准库实现的 WebSocket（TLS 下读写串行化）
 hub/uplink.py     节点到网关的长连接，断线自动重连
 hub/gateway.py    网关：节点汇总、登录、转发
 hub/brain.py      调度大脑：OpenAI 兼容接口 + 工具调用 + 会话关注
+hub/direct.py     直连模式：模糊匹配进入会话、原样转发、事件转达
 hub/clawbot.py    微信 ClawBot 入口：扫码登录、长轮询收消息、发消息
 hub/wechat.py     微信公众号入口：消息回调 + 客服消息推送
 web/              前端页面（本机和网关共用）
