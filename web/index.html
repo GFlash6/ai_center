@@ -1,0 +1,154 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0f131b">
+<title>AI 中控台</title>
+<link rel="stylesheet" href="/static/style.css">
+<script>window.CENTER_TOKEN = "__CENTER_TOKEN__";</script>
+</head>
+<body>
+<header class="topbar">
+  <div class="brand"><span class="logo">◎</span>AI 中控台</div>
+  <div class="stats" id="stats"></div>
+  <div class="top-actions">
+    <span class="conn" id="conn" title="与后端的实时连接">连接中…</span>
+    <button class="ghost" id="notifyBtn" title="会话完成或需要确认时弹出桌面通知">🔔 通知：关</button>
+    <button class="ghost" id="wxBtn" hidden title="用微信跟大脑对话">微信</button>
+    <button class="ghost" id="logoutBtn" hidden>退出</button>
+    <button class="primary" id="newTaskBtn">＋ 新任务</button>
+  </div>
+</header>
+
+<main class="layout">
+  <aside class="sidebar">
+    <div class="filters">
+      <input id="search" type="search" placeholder="搜索标题、目录、内容…" autocomplete="off">
+      <div class="chips" id="scopeChips">
+        <button data-scope="active" class="on">活跃</button>
+        <button data-scope="all">全部</button>
+      </div>
+      <div class="chips" id="nodeChips" hidden></div>
+      <div class="chips" id="agentChips">
+        <button data-agent="" class="on">所有 Agent</button>
+        <button data-agent="claude">Claude</button>
+        <button data-agent="codex">Codex</button>
+        <button data-agent="agy">Antigravity</button>
+      </div>
+    </div>
+    <div class="list" id="list"></div>
+  </aside>
+
+  <section class="detail" id="detail">
+    <div class="empty" id="emptyState">
+      <div class="empty-icon">◎</div>
+      <p>从左侧选择一个会话查看实时对话，<br>或点右上角 <b>＋ 新任务</b> 给 Agent 派活。</p>
+    </div>
+    <div class="session" id="sessionView" hidden>
+      <div class="sess-head">
+        <div class="sess-title-row">
+          <button class="ghost small back" id="backBtn" title="返回列表">‹ 列表</button>
+          <span class="badge" id="sAgent"></span>
+          <h2 id="sTitle"></h2>
+          <span class="status" id="sStatus"></span>
+        </div>
+        <div class="sess-meta" id="sMeta"></div>
+        <div class="usage" id="sUsage"></div>
+        <div class="sess-actions">
+          <label class="toggle"><input type="checkbox" id="showTools" checked> 显示工具调用</label>
+          <button class="ghost small" id="copyCmd" title="复制在终端里接着这个会话的命令">复制续接命令</button>
+          <button class="ghost small" id="closeBtn" hidden title="结束中控为这个会话开的后台进程；下次发消息会自动重开">断开</button>
+        </div>
+      </div>
+      <div class="transcript" id="transcript"></div>
+      <div class="pending" id="pending"></div>
+      <div class="composer" id="composer">
+        <div class="composer-note" id="composerNote"></div>
+        <div class="atts" id="replyAtts"></div>
+        <div class="input-wrap">
+          <div class="slash" id="slashMenu" hidden></div>
+          <textarea id="reply" rows="3" placeholder="给这个会话发指令（Ctrl+Enter 发送，/ 查看命令，可粘贴或拖入图片和文件）"></textarea>
+        </div>
+        <div class="composer-bar">
+          <div class="pickers">
+            <select id="replyModel" title="模型"></select>
+            <select id="replyEffort" title="推理强度"></select>
+            <select id="replyMode" title="权限模式"></select>
+            <button class="ghost small" id="attachBtn" title="添加图片或文件">📎 附件</button>
+            <input type="file" id="fileInput" multiple hidden>
+          </div>
+          <div class="send-group">
+            <button class="danger" id="interruptBtn" hidden>■ 打断</button>
+            <button class="primary" id="sendBtn">发送</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+</main>
+
+<dialog id="taskDialog">
+  <form method="dialog" class="task-form" id="taskForm">
+    <h3>下发新任务</h3>
+    <div id="taskNodeRow" hidden>
+      <label class="field-label" for="taskNode">哪台电脑</label>
+      <select id="taskNode"></select>
+    </div>
+    <label class="field-label">交给谁（可多选，同一任务会分别交给每个 Agent）</label>
+    <div class="agent-pick" id="agentPick"></div>
+    <label class="field-label" for="taskCwd">工作目录</label>
+    <input id="taskCwd" list="cwdList" placeholder="/home/…" autocomplete="off">
+    <datalist id="cwdList"></datalist>
+    <p class="hint" id="allowHint"></p>
+    <div class="row">
+      <div class="col">
+        <label class="field-label" for="taskMode">权限模式</label>
+        <select id="taskMode"></select>
+      </div>
+      <div class="col" id="taskModelCol">
+        <label class="field-label" for="taskModel">模型</label>
+        <select id="taskModel"></select>
+      </div>
+      <div class="col" id="taskEffortCol">
+        <label class="field-label" for="taskEffort">推理强度</label>
+        <select id="taskEffort"></select>
+      </div>
+    </div>
+    <p class="hint" id="modeHint"></p>
+    <label class="field-label" for="taskPrompt">任务内容</label>
+    <textarea id="taskPrompt" rows="7" placeholder="描述要做的事…（可粘贴图片）"></textarea>
+    <div class="atts" id="taskAtts"></div>
+    <p class="form-error" id="taskError"></p>
+    <div class="form-actions">
+      <button type="button" class="ghost small" id="taskAttachBtn">📎 附件</button>
+      <input type="file" id="taskFileInput" multiple hidden>
+      <span class="spacer"></span>
+      <button type="button" class="ghost" id="taskCancel">取消</button>
+      <button type="submit" class="primary" id="taskSubmit">下发（Ctrl+Enter）</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="wxDialog">
+  <div class="task-form">
+    <h3>微信 ClawBot</h3>
+    <p class="hint">连上之后，在微信里给 ClawBot 发消息就是跟大脑说话；大脑的回复和任务汇报也会发到微信。只有扫码的这个微信号能用。</p>
+    <p id="wxState"></p>
+    <div id="wxQr" class="wx-qr"></div>
+    <div id="wxVerifyRow" class="row" hidden>
+      <input id="wxVerify" inputmode="numeric" placeholder="手机微信上显示的数字">
+      <button class="primary" id="wxVerifyBtn" type="button">提交</button>
+    </div>
+    <div class="form-actions">
+      <button class="danger" id="wxLogout" type="button" hidden>断开</button>
+      <span class="spacer"></span>
+      <button class="ghost" id="wxClose" type="button">关闭</button>
+      <button class="primary" id="wxLogin" type="button">扫码连接</button>
+    </div>
+  </div>
+</dialog>
+<div class="toast" id="toast" hidden></div>
+<script src="/static/app.js"></script>
+</body>
+</html>

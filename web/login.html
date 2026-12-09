@@ -1,0 +1,45 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#0f131b">
+<title>登录 · AI 中控台</title>
+<style>
+  :root { color-scheme: dark; font-family: -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif; }
+  html, body { margin: 0; height: 100%; background: #0f1115; color: #e6e8ee; }
+  body { display: grid; place-items: center; }
+  form { width: min(340px, 88vw); display: flex; flex-direction: column; gap: 12px; }
+  h1 { font-size: 18px; margin: 0 0 6px; display: flex; gap: 8px; align-items: center; }
+  h1 span { color: #7aa2ff; font-size: 22px; }
+  input { font: inherit; font-size: 16px; color: inherit; background: #161920; border: 1px solid #262b36; border-radius: 9px; padding: 11px 12px; outline: none; }
+  input:focus { border-color: #7aa2ff; }
+  button { font: inherit; font-weight: 600; background: #7aa2ff; color: #0b0f1a; border: 0; border-radius: 9px; padding: 11px; cursor: pointer; }
+  button:disabled { opacity: .6; }
+  p { margin: 0; min-height: 1.4em; color: #ef6461; font-size: 13px; }
+</style>
+</head>
+<body>
+<form id="f">
+  <h1><span>◎</span>AI 中控台</h1>
+  <input id="pw" type="password" placeholder="登录密码" autocomplete="current-password" autofocus required>
+  <button id="go">登录</button>
+  <p id="err"></p>
+</form>
+<script>
+document.getElementById("f").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const go = document.getElementById("go"), err = document.getElementById("err");
+  go.disabled = true; err.textContent = "";
+  try {
+    const res = await fetch("/login", { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ password: document.getElementById("pw").value }) });
+    const data = await res.json().catch(() => ({}));
+    if (res.ok) return location.reload();
+    err.textContent = data.error || "登录失败";
+  } catch (x) { err.textContent = "连不上网关"; }
+  go.disabled = false;
+});
+</script>
+</body>
+</html>
