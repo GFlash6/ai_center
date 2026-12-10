@@ -387,7 +387,7 @@ async function renderPickers(s) {
   const efforts = d?.efforts?.length ? d.efforts : opt.efforts || [];
   const model = d ? d.model : draft.model || "";
   const effort = d ? d.effort : draft.effort || "";
-  const mode = d ? d.mode : draft.mode || "ask";
+  const mode = d ? d.mode : draft.mode || "full";
   const sig = JSON.stringify([s.key, !!d, models, efforts, model, effort, mode]);
   if (sig === state.pickerSig) return;
   state.pickerSig = sig;
@@ -824,7 +824,7 @@ function fillTaskNode(keepCwd) {
   $("#allowHint").textContent = cfg.allowDirs ? `这台电脑允许远程使用的目录：${cfg.allowDirs.join("、")}` : "";
   const order = Object.keys(MODES);
   const max = cfg.maxMode ? order.indexOf(cfg.maxMode) : order.length - 1;
-  let mode = localStorage.getItem("center.mode") || "ask";
+  let mode = localStorage.getItem("center.mode") || "full";
   if (order.indexOf(mode) > max) mode = order[max];
   fillSelect($("#taskMode"), order.slice(0, max + 1).map((id) => ({ id, label: MODES[id] })), mode);
   $("#modeHint").textContent = MODE_HINT[mode];
@@ -976,6 +976,45 @@ $("#wxLogout").addEventListener("click", async () => {
   wxRefresh();
 });
 
+// ------------------------------------------------------------------ Feishu
+async function fsRefresh() {
+  let st;
+  try { st = await api("/api/feishu"); } catch (e) { $("#fsState").textContent = e.message; return; }
+  const lg = st.login;
+  const scanning = lg && lg.status === "wait";
+  let text = !st.hasApp ? "● 还没有机器人" : st.connected ? (st.bound ? "● 已连接飞书" : "● 已连接，等你绑定") : `● ${st.state}`;
+  if (lg && lg.status !== "confirmed" && lg.message) text = lg.message;
+  else if (scanning) text = "用飞书扫描下面的二维码，按提示创建机器人";
+  if (st.error && st.hasApp) text += `（${st.error}）`;
+  $("#fsState").textContent = text;
+  $("#fsState").className = st.connected && st.bound ? "ok" : (lg && ["failed", "timeout"].includes(lg.status)) ? "bad" : "";
+  $("#fsBind").hidden = !(st.hasApp && !st.bound && st.bindCode);
+  $("#fsBind").textContent = `在飞书里私聊这个机器人，发送：绑定 ${st.bindCode || ""}`;
+  // the SVG comes from the gateway's own qrencode, not from the page or a third party
+  $("#fsQr").innerHTML = scanning ? (lg.svg || `<a href="${esc(lg.url)}" target="_blank" rel="noopener">${esc(lg.url)}</a>`) : "";
+  $("#fsLogout").hidden = !st.hasApp || st.fromEnv;
+  $("#fsLogin").textContent = st.hasApp ? "重新扫码创建" : "扫码创建机器人";
+  $("#fsLogin").hidden = Boolean(scanning);
+}
+
+$("#fsBtn").addEventListener("click", async () => {
+  $("#fsDialog").showModal();
+  await fsRefresh();
+  clearInterval(state.fsTimer);
+  state.fsTimer = setInterval(() => { if ($("#fsDialog").open) fsRefresh(); else clearInterval(state.fsTimer); }, 2000);
+});
+$("#fsClose").addEventListener("click", () => { $("#fsDialog").close(); clearInterval(state.fsTimer); });
+$("#fsLogin").addEventListener("click", async () => {
+  $("#fsState").textContent = "正在获取二维码…";
+  try { await api("/api/feishu/login", {}); } catch (e) { toast(e.message, true); }
+  fsRefresh();
+});
+$("#fsLogout").addEventListener("click", async () => {
+  if (!confirm("断开飞书？网关会忘掉这个机器人的凭据（飞书上的应用不会删除，可在飞书开放平台删）。")) return;
+  try { await api("/api/feishu/logout", {}); } catch (e) { toast(e.message, true); }
+  fsRefresh();
+});
+
 $("#backBtn").addEventListener("click", () => {
   state.selected = null;
   $("#sessionView").hidden = true;
@@ -1008,6 +1047,7 @@ api("/api/config").then((c) => {
   state.config = c;
   $("#logoutBtn").hidden = !c.multi;
   $("#wxBtn").hidden = !c.clawbot;
+  $("#fsBtn").hidden = !c.feishu;
   renderNodeChips();
   renderList();
   // on a wide screen, open the brain first; on a phone the list comes first

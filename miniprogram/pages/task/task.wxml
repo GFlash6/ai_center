@@ -1,0 +1,64 @@
+<view class="form">
+  <block wx:if="{{nodes.length > 1}}">
+    <view class="label">哪台电脑</view>
+    <picker range="{{nodeLabels}}" value="{{nodeIndex}}" bindchange="onNode">
+      <view class="select">{{nodeLabels[nodeIndex]}} <text class="caret">▾</text></view>
+    </picker>
+  </block>
+
+  <view class="label">交给谁（可多选，同一任务会分别交给每个 Agent）</view>
+  <view class="agents">
+    <view wx:for="{{agents}}" wx:key="id" class="agent {{item.on ? 'on' : ''}} {{item.ok ? '' : 'off'}}" data-i="{{index}}" bindtap="toggleAgent">
+      <text class="badge {{item.id}}">{{item.label}}</text><text wx:if="{{!item.ok}}" class="hint"> 未安装</text>
+    </view>
+    <view wx:if="{{!agents.length}}" class="hint">这台电脑离线或没有可用的 Agent</view>
+  </view>
+
+  <view class="label">工作目录</view>
+  <input class="input" value="{{cwd}}" placeholder="{{home ? home + '/…' : '/home/…'}}" placeholder-class="ph" bindinput="onCwd" />
+  <scroll-view wx:if="{{cwds.length}}" scroll-x enhanced show-scrollbar="{{false}}" class="cwd-scroll">
+    <view class="chips">
+      <view wx:for="{{cwds}}" wx:key="path" class="chip {{item.path === cwd ? 'on' : ''}}" data-path="{{item.path}}" bindtap="pickCwd">{{item.short}}</view>
+    </view>
+  </scroll-view>
+  <view wx:if="{{allowHint}}" class="hint">{{allowHint}}</view>
+
+  <view class="row">
+    <view class="col">
+      <view class="label">权限模式</view>
+      <picker range="{{modes.labels}}" value="{{modes.index}}" bindchange="onMode">
+        <view class="select {{modes.list[modes.index].id === 'full' ? 'full' : ''}}">{{modes.labels[modes.index]}} <text class="caret">▾</text></view>
+      </picker>
+    </view>
+    <view class="col" wx:if="{{single}}">
+      <view class="label">模型</view>
+      <picker range="{{models.labels}}" value="{{models.index}}" data-box="models" bindchange="onChoice">
+        <view class="select ellipsis">{{models.labels[models.index]}} <text class="caret">▾</text></view>
+      </picker>
+    </view>
+    <view class="col" wx:if="{{single}}">
+      <view class="label">推理强度</view>
+      <picker range="{{efforts.labels}}" value="{{efforts.index}}" data-box="efforts" bindchange="onChoice">
+        <view class="select ellipsis">{{efforts.labels[efforts.index]}} <text class="caret">▾</text></view>
+      </picker>
+    </view>
+  </view>
+  <view class="hint">{{modeHint}}</view>
+
+  <view class="label">任务内容</view>
+  <textarea class="textarea prompt" value="{{prompt}}" maxlength="-1" placeholder="描述要做的事…" placeholder-class="ph"
+            bindinput="onPrompt" show-confirm-bar="{{false}}" cursor-spacing="80" />
+
+  <view class="atts">
+    <view wx:for="{{atts}}" wx:key="uid" class="att {{item.loading ? 'loading' : ''}}">
+      <image wx:if="{{item.image}}" src="{{item.path}}" mode="aspectFill" class="att-img" />
+      <text wx:else class="ficon">📄</text>
+      <text class="att-name ellipsis">{{item.loading ? '上传中…' : item.name}}</text>
+      <text class="att-x" data-i="{{index}}" bindtap="removeAtt">✕</text>
+    </view>
+    <view class="btn small ghost" hover-class="btn-hover" bindtap="attach">📎 添加图片或文件</view>
+  </view>
+
+  <view class="error-text err">{{error}}</view>
+  <view class="btn primary submit {{busy ? 'disabled' : ''}}" hover-class="btn-hover" bindtap="submit">{{busy ? '启动中…' : '下发'}}</view>
+</view>

@@ -14,7 +14,7 @@ While inside, plain messages go to the session as they are and its replies come 
 through, with a reminder; after 12 hours the next message first ends direct mode and goes to the brain.
 A finished or failed turn is reported but does not end direct mode; a session that disappears does.
 
-Both the web page's brain chat and WeChat use this; replies go to whichever of them spoke last.
+The web page's brain chat, WeChat and Feishu all use this; replies go to whichever of them spoke last.
 """
 from __future__ import annotations
 
@@ -24,6 +24,8 @@ import queue
 import re
 import threading
 import time
+
+from .drivers import DEFAULT_MODE
 
 
 ENTER = {"/进", "/进入", "/go", "/enter"}
@@ -164,7 +166,7 @@ class Direct:
         return True
 
     def _show_user(self, text: str, via: str, forwarded: bool = False):
-        tag = "微信" if via == "wechat" else ""
+        tag = {"wechat": "微信", "feishu": "飞书"}.get(via, "")
         if forwarded:
             tag = (tag + " → " if tag else "→ ") + self.label
         self.brain._show("user", text, via=tag or None)
@@ -361,7 +363,7 @@ class Direct:
         try:
             atts = self.brain._upload(key.split("/", 1)[0], ids)
             self.gw.call("send", {"key": key, "prompt": "\n".join(body).strip(), "attachments": atts,
-                                  "mode": (s.get("drv") or {}).get("mode") or "ask"})
+                                  "mode": (s.get("drv") or {}).get("mode") or DEFAULT_MODE})
         except Exception as e:
             return self._say(f"⚠ 没发出去：{e}", via)
         with self.lock:

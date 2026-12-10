@@ -1,0 +1,17 @@
+{
+  "description": "AI 中控台 · 微信小程序",
+  "projectname": "agent-center",
+  "appid": "touristappid",
+  "compileType": "miniprogram",
+  "miniprogramRoot": "./",
+  "libVersion": "3.4.0",
+  "setting": {
+    "urlCheck": false,
+    "es6": true,
+    "enhance": true,
+    "postcss": true,
+    "minified": true,
+    "showShadowRootInWxmlPanel": false
+  },
+  "condition": {}
+}

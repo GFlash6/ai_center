@@ -2,3 +2,5 @@ data/
 __pycache__/
 build/
 dist/
+miniprogram/project.private.config.json
+agent-center-miniprogram.zip

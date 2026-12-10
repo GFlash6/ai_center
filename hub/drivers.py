@@ -28,6 +28,7 @@ from .rpc import JsonRpc, Proc, RpcError
 from .sources import tool_summary
 
 MODES = ("readonly", "ask", "auto", "full")
+DEFAULT_MODE = "full"     # mode for new sessions when none is given
 AGENTS = {"claude": "Claude Code", "codex": "Codex", "agy": "Antigravity"}
 IDLE_CLOSE = 15 * 60          # close a driver idle this long (it is reopened on the next message)
 MAX_UPLOAD = 25 * 1024 * 1024
@@ -123,7 +124,7 @@ class Driver:
         self.mgr = mgr
         self.store: Store = mgr.store
         self.cwd = cwd
-        self.mode = mode if mode in MODES else "ask"
+        self.mode = mode if mode in MODES else DEFAULT_MODE
         self.model = model or ""
         self.effort = effort or ""
         self.sid = ""
@@ -1154,7 +1155,7 @@ class Drivers:
             if self._driver(key):
                 return
             try:
-                self.open("agy", cwd if os.path.isdir(cwd or "") else home(), "ask", "", "", resume=sid)
+                self.open("agy", cwd if os.path.isdir(cwd or "") else home(), DEFAULT_MODE, "", "", resume=sid)
             except ValueError as e:
                 with self.store.lock:
                     s = self.store.sessions.get(key)
@@ -1227,7 +1228,7 @@ class Drivers:
             self.store.flush()
             return {"key": key}
         if name == "clear":
-            d = self.open(agent, cwd, mode or "ask", model, effort)
+            d = self.open(agent, cwd, mode or DEFAULT_MODE, model, effort)
             return {"key": d.key, "redirect": True}
         if name in ("model", "effort", "mode"):
             if not arg:

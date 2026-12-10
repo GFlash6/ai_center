@@ -1,0 +1,20 @@
+{
+  "pages": [
+    "pages/index/index",
+    "pages/session/session",
+    "pages/task/task",
+    "pages/login/login"
+  ],
+  "window": {
+    "navigationBarBackgroundColor": "#161920",
+    "navigationBarTextStyle": "white",
+    "navigationBarTitleText": "AI 中控台",
+    "backgroundColor": "#0f1115",
+    "backgroundColorTop": "#0f1115",
+    "backgroundColorBottom": "#0f1115",
+    "backgroundTextStyle": "light"
+  },
+  "style": "v2",
+  "lazyCodeLoading": "requiredComponents",
+  "sitemapLocation": "sitemap.json"
+}

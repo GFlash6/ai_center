@@ -1,0 +1,8 @@
+.wrap { padding: 56px 24px 40px; display: flex; flex-direction: column; gap: 8px; }
+.brand { font-size: 22px; font-weight: 700; display: flex; align-items: center; gap: 8px; }
+.logo { color: var(--accent); font-size: 26px; }
+.sub { color: var(--muted); font-size: 13px; margin-bottom: 18px; }
+.label { font-size: 13px; color: var(--muted); margin-top: 12px; }
+.code { font-family: Menlo, Consolas, monospace; color: var(--muted); }
+.err { min-height: 20px; margin-top: 6px; }
+.go { width: 100%; height: 46px; font-size: 16px; margin-top: 6px; }

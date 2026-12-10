@@ -1,0 +1,49 @@
+<view class="top">
+  <view class="stats">
+    <view class="stat {{stats.waiting ? 'hot' : ''}}"><text class="dot waiting"></text>等待 <text class="n">{{stats.waiting}}</text></view>
+    <view class="stat"><text class="dot busy"></text>运行 <text class="n">{{stats.busy}}</text></view>
+    <view class="stat"><text class="dot idle"></text>空闲 <text class="n">{{stats.idle}}</text></view>
+    <view class="stat" wx:if="{{stats.failed}}"><text class="dot failed"></text>失败 <text class="n">{{stats.failed}}</text></view>
+    <view class="conn {{connected ? 'ok' : 'bad'}}">{{connected ? '● 实时' : '● 重连中'}}</view>
+    <view class="more" hover-class="btn-hover" bindtap="more">···</view>
+  </view>
+  <input class="search" value="{{query}}" placeholder="搜索标题、目录、内容…" placeholder-class="ph" bindinput="onSearch" confirm-type="search" />
+  <scroll-view scroll-x enhanced show-scrollbar="{{false}}" class="chip-scroll">
+    <view class="chips">
+      <view class="chip {{scope === 'active' ? 'on' : ''}}" data-scope="active" bindtap="setScope">活跃</view>
+      <view class="chip {{scope === 'all' ? 'on' : ''}}" data-scope="all" bindtap="setScope">全部</view>
+      <view class="sep"></view>
+      <view wx:for="{{agents}}" wx:key="id" class="chip {{agent === item.id ? 'on' : ''}}" data-agent="{{item.id}}" bindtap="setAgent">{{item.label}}</view>
+    </view>
+  </scroll-view>
+  <scroll-view wx:if="{{nodes.length > 1}}" scroll-x enhanced show-scrollbar="{{false}}" class="chip-scroll">
+    <view class="chips">
+      <view class="chip {{node ? '' : 'on'}}" data-node="" bindtap="setNode">所有电脑</view>
+      <view wx:for="{{nodes}}" wx:key="id" class="chip {{node === item.id ? 'on' : ''}} {{item.online ? '' : 'off'}}" data-node="{{item.id}}" bindtap="setNode">
+        <text class="dot {{item.online ? 'idle' : 'done'}}"></text>{{item.label}}
+      </view>
+    </view>
+  </scroll-view>
+</view>
+
+<view class="list">
+  <block wx:for="{{rows}}" wx:key="k">
+    <view wx:if="{{item.group}}" class="group">{{item.group}}</view>
+    <view wx:else class="card {{item.offline ? 'offline' : ''}}" hover-class="card-hover" data-key="{{item.key}}" bindtap="open">
+      <view class="card-top">
+        <text class="dot {{item.status}}"></text>
+        <text class="badge {{item.agent}}">{{item.agentLabel}}</text>
+        <text class="card-title ellipsis">{{item.title}}</text>
+        <text wx:if="{{item.pend}}" class="pend">{{item.pend}}</text>
+        <text wx:if="{{item.hub}}" class="hub">中控</text>
+        <text class="time">{{item.ago}}</text>
+      </view>
+      <view class="card-sub ellipsis"><text wx:if="{{item.nodeLabel}}" class="node {{item.offline ? 'off' : ''}}">{{item.nodeLabel}}</text>{{item.sub}}</view>
+      <view wx:if="{{item.reply}}" class="card-reply">{{item.reply}}</view>
+    </view>
+  </block>
+  <view wx:if="{{!rows.length}}" class="group empty">{{loaded ? '没有符合条件的会话' : '正在连接网关…'}}</view>
+  <view wx:if="{{more}}" class="group">还有 {{more}} 个，用搜索缩小范围</view>
+</view>
+
+<view class="fab" hover-class="btn-hover" bindtap="newTask">＋ 新任务</view>

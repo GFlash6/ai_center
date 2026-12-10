@@ -1,0 +1,16 @@
+<view class="wrap">
+  <view class="brand"><text class="logo">◎</text>AI 中控台</view>
+  <view class="sub">连到你 VPS 上的网关，管理各台电脑上的 AI Agent。</view>
+
+  <view class="label">网关地址</view>
+  <input class="input" value="{{server}}" placeholder="https://mp.example.com" placeholder-class="ph"
+         bindinput="onServer" type="text" confirm-type="next" />
+  <view class="hint">填 <text class="code">gateway.py miniapp</text> 打印的地址；要先加进小程序后台的合法域名。</view>
+
+  <view class="label">登录密码</view>
+  <input class="input" value="{{password}}" password placeholder="网页登录用的那个密码" placeholder-class="ph"
+         bindinput="onPassword" confirm-type="go" bindconfirm="submit" />
+
+  <view class="error-text err">{{error}}</view>
+  <view class="btn primary go {{busy ? 'disabled' : ''}}" hover-class="btn-hover" bindtap="submit">{{busy ? '登录中…' : '登录'}}</view>
+</view>

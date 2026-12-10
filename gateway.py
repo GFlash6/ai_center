@@ -5,8 +5,10 @@
     python3 gateway.py add-node desk --label 台式机  # 登记一台电脑，打印它要填的配置
     python3 gateway.py passwd                      # 改登录密码
     python3 gateway.py clawbot                     # 开启微信 ClawBot 入口，然后在网页上扫码
+    python3 gateway.py feishu                      # 开启飞书入口，然后在网页上扫码创建机器人
     python3 gateway.py wechat --appid wx…          # 开启微信入口（会提示输入 appsecret）
     python3 gateway.py brain --model qwen4-max     # 开启调度大脑（API Key 默认读 DASHSCOPE_API_KEY）
+    python3 gateway.py miniapp --domain mp.example.com --cert … --key …   # 给微信小程序开一个用正式证书的端口
     python3 gateway.py                             # 运行（默认 0.0.0.0:8443）
 """
 from __future__ import annotations
@@ -19,6 +21,7 @@ import os
 import re
 import secrets
 import signal
+import ssl
 import subprocess
 import sys
 import tempfile
@@ -140,7 +143,7 @@ def cmd_add_node(a):
     cfg.setdefault("nodes", {})[a.name] = {"label": a.label or a.name, "token": sha256(token)}
     save(cfg)
     uplink = {"url": f"wss://{cfg['public']}/node", "node": a.name, "token": token, "ca": "ca.crt",
-              "label": a.label or a.name, "allow_dirs": ["~"], "max_mode": "auto"}
+              "label": a.label or a.name, "allow_dirs": ["~"], "max_mode": "full"}
     print(f"已登记「{a.label or a.name}」。网关正在运行的话要重启一下才生效。\n\n"
           f"那台电脑的配置目录：用安装包装的在 ~/.config/agent-center/（Linux）或 %APPDATA%\\AgentCenter\\（Windows），"
           f"直接用源码跑的在 center/data/。启动时第一行也会显示。\n"
@@ -235,6 +238,69 @@ def cmd_clawbot(a):
     print("微信 ClawBot 已" + ("关闭并清除登录" if a.off else "开启：重启网关后，在网页右上角「微信」里扫码连接") + "。")
 
 
+def cmd_feishu(a):
+    cfg = load()
+    f = cfg.setdefault("feishu", {})
+    if a.off:
+        f["enabled"] = False
+        save(cfg)
+        print("飞书入口已关闭（凭据保留），重启网关后生效")
+        return
+    f["enabled"] = True
+    if a.app_id:
+        f["app_id"] = a.app_id.strip()
+        f.pop("owner", None)
+        f["app_secret"] = (sys.stdin.readline() if a.secret_stdin else getpass.getpass("App Secret（输入时不显示）：")).strip()
+    if a.lark is not None:
+        f["domain"] = "lark" if a.lark else "feishu"
+    if a.rebind:
+        f.pop("owner", None)
+        f.pop("bind_code", None)
+    from hub.feishu import credentials, new_bind_code
+    app_id, secret = credentials(f)
+    if app_id and secret and not f.get("owner") and not f.get("bind_code"):
+        f["bind_code"], f["bind_fails"] = new_bind_code(), 0
+    save(cfg)
+    if not (app_id and secret):
+        print("飞书入口已开启：重启网关后，在网页右上角「飞书」里扫码，飞书会自动创建机器人。\n"
+              "已有自建应用的话也可以：python3 gateway.py feishu --app-id cli_xxx（会提示输入 App Secret），"
+              "或设置环境变量 FEISHU_APP_ID / FEISHU_APP_SECRET。")
+        return
+    src = "gateway.json" if f.get("app_id") else "环境变量"
+    print(f"飞书入口已开启，应用 {app_id}（凭据来自{src}）。重启网关后生效。")
+    if f.get("owner"):
+        print("已绑定主人。换人用 --rebind。")
+    else:
+        print(f"还没绑定：在飞书里私聊这个机器人，发送「绑定 {f['bind_code']}」。")
+
+
+def cmd_miniapp(a):
+    cfg = load()
+    m = cfg.setdefault("miniapp", {})
+    if a.off:
+        m["enabled"] = False
+        save(cfg)
+        print("小程序端口已关闭，重启网关后生效")
+        return
+    for k, v in (("domain", a.domain), ("cert", a.cert), ("key", a.key), ("port", a.port)):
+        if v:
+            m[k] = os.path.abspath(v) if k in ("cert", "key") else v
+    missing = [k for k in ("domain", "cert", "key") if not m.get(k)]
+    if missing:
+        sys.exit("还缺：" + "、".join("--" + k for k in missing))
+    for k in ("cert", "key"):
+        if not os.access(m[k], os.R_OK):
+            sys.exit(f"读不了 {m[k]}：网关用哪个用户运行，就要让哪个用户能读证书和私钥")
+    m["enabled"] = True
+    m.setdefault("port", 443)
+    save(cfg)
+    url = f"{m['domain']}{'' if int(m['port']) == 443 else ':' + str(m['port'])}"
+    print(f"小程序端口已开启：{m['port']}（重启网关后生效，安全组要放行这个端口）。\n"
+          f"在微信公众平台「开发管理 → 开发设置 → 服务器域名」里填：\n"
+          f"  request 合法域名：https://{url}\n  socket 合法域名：wss://{url}\n"
+          f"小程序登录页的「网关地址」填 https://{url}")
+
+
 def cmd_run(a):
     sys.stdout.reconfigure(line_buffering=True, errors="replace")
     cfg = load()
@@ -256,6 +322,15 @@ def cmd_run(a):
         gw.clawbot = ClawBot(gw.brain, cb, lambda: save(cfg), GW_DIR)
         print("微信 ClawBot：" + ("已连接" if cb.get("token") else "未连接，在网页右上角「微信」里扫码")
               + ("" if qr_svg("x") else "（没装 qrencode，二维码只能显示成链接）"))
+    env_app = bool(os.environ.get("FEISHU_APP_ID") and os.environ.get("FEISHU_APP_SECRET"))
+    fc = cfg.get("feishu") or {}
+    if gw.brain and (fc.get("enabled") or (fc.get("enabled") is None and env_app)):
+        from hub.feishu import Feishu
+        fc = cfg.setdefault("feishu", fc)
+        gw.feishu = Feishu(gw.brain, fc, lambda: save(cfg), GW_DIR)
+        st = gw.feishu.login_status()
+        print("飞书：" + ("未创建机器人，在网页右上角「飞书」里扫码" if not st["hasApp"] else
+                          "正在连接" + ("" if st["bound"] else f"；还没绑定，私聊机器人发送「绑定 {st['bindCode']}」")))
     w = cfg.get("wechat") or {}
     if w.get("enabled"):
         if not gw.brain:
@@ -269,6 +344,15 @@ def cmd_run(a):
             threading.Thread(target=whttpd.serve_forever, daemon=True, name="wechat").start()
             print(f"微信：回调 http://{cfg.get('public', '').split(':')[0]}{'' if wport == 80 else ':' + str(wport)}/wechat，"
                   f"已绑定 {len(w.get('openids') or [])} 个微信号" + ("，有待用的绑定码" if w.get("bind_code") else ""))
+    m = cfg.get("miniapp") or {}
+    if m.get("enabled"):
+        try:
+            mhttpd = serve(gw, host, int(m.get("port", 443)), m["cert"], m["key"], reload=True)
+        except (OSError, ssl.SSLError, KeyError) as e:
+            print(f"小程序端口没有启动：{e}")
+        else:
+            threading.Thread(target=mhttpd.serve_forever, daemon=True, name="miniapp").start()
+            print(f"小程序：https://{m.get('domain')}{'' if int(m.get('port', 443)) == 443 else ':' + str(m['port'])}")
     print(f"网关已启动：{'http' if a.no_tls else 'https'}://{cfg.get('public') if host in ('0.0.0.0', '::') else host + ':' + str(port)}"
           f"  节点：{', '.join(gw.nodes) or '（还没有，用 add-node 登记）'}")
     signal.signal(signal.SIGTERM, lambda *_: threading.Thread(target=httpd.shutdown, daemon=True).start())
@@ -300,10 +384,22 @@ def main():
     p.add_argument("--key-env", help="从哪个环境变量读 API Key，默认 DASHSCOPE_API_KEY")
     p.add_argument("--key", action="store_true", help="输入 API Key 存进 gateway.json（不用环境变量时）")
     p.add_argument("--key-stdin", action="store_true", help="同上，但从标准输入读一行（用于脚本）")
-    p.add_argument("--max-mode", choices=["readonly", "ask", "auto"], help="大脑派任务最高能用的权限模式，默认 auto")
+    p.add_argument("--max-mode", choices=["readonly", "ask", "auto", "full"], help="大脑派任务最高能用的权限模式，默认 full")
     p.add_argument("--off", action="store_true", help="关闭大脑")
     p = sub.add_parser("clawbot", help="开启微信 ClawBot 入口（扫码连接，不用开端口）")
     p.add_argument("--off", action="store_true", help="关闭并清除登录")
+    p = sub.add_parser("feishu", help="开启飞书入口（网页上扫码创建机器人，或填已有自建应用的凭据；不用开端口）")
+    p.add_argument("--app-id", help="已有自建应用的 App ID（会提示输入 App Secret）")
+    p.add_argument("--secret-stdin", action="store_true", help="从标准输入读 App Secret（用于脚本）")
+    p.add_argument("--lark", action="store_true", default=None, help="国际版 Lark")
+    p.add_argument("--rebind", action="store_true", help="生成新的绑定码，换一个人绑定")
+    p.add_argument("--off", action="store_true", help="关闭飞书入口")
+    p = sub.add_parser("miniapp", help="给微信小程序开一个用正式证书（域名、已备案）的端口")
+    p.add_argument("--domain", help="小程序里配置的域名，例如 mp.example.com")
+    p.add_argument("--cert", help="证书链文件，例如 /etc/letsencrypt/live/<域名>/fullchain.pem")
+    p.add_argument("--key", help="私钥文件，例如 /etc/letsencrypt/live/<域名>/privkey.pem")
+    p.add_argument("--port", type=int, help="端口，默认 443")
+    p.add_argument("--off", action="store_true", help="关闭小程序端口")
     p = sub.add_parser("wechat", help="开启或设置微信入口（公众号或接口测试号）")
     p.add_argument("--appid", help="appID")
     p.add_argument("--secret-stdin", action="store_true", help="从标准输入读 appsecret（用于脚本）")
@@ -313,7 +409,7 @@ def main():
     p.add_argument("--off", action="store_true", help="关闭微信入口")
     a = ap.parse_args()
     {"init": cmd_init, "add-node": cmd_add_node, "remove-node": cmd_remove_node, "passwd": cmd_passwd,
-     "brain": cmd_brain, "wechat": cmd_wechat, "clawbot": cmd_clawbot}.get(a.cmd, cmd_run)(a)
+     "brain": cmd_brain, "wechat": cmd_wechat, "miniapp": cmd_miniapp, "clawbot": cmd_clawbot, "feishu": cmd_feishu}.get(a.cmd, cmd_run)(a)
 
 
 if __name__ == "__main__":

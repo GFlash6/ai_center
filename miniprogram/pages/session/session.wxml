@@ -1,0 +1,115 @@
+<view class="page">
+  <view class="head">
+    <view class="title-row">
+      <text class="badge {{agent}}">{{agentLabel}}</text>
+      <text class="title ellipsis">{{title}}</text>
+      <view class="status {{status}}"><text class="dot {{status}}"></text>{{statusLabel}}</view>
+      <view class="more" hover-class="btn-hover" bindtap="more">···</view>
+    </view>
+    <view wx:if="{{meta}}" class="meta {{direct ? 'direct' : ''}}">{{meta}}</view>
+    <scroll-view wx:if="{{usage.length}}" scroll-x enhanced show-scrollbar="{{false}}" class="usage">
+      <view class="chips">
+        <view wx:for="{{usage}}" wx:key="label" class="u-chip">{{item.label}} <text class="u-val {{item.level}}">{{item.value}}</text></view>
+      </view>
+    </scroll-view>
+  </view>
+
+  <scroll-view scroll-y enhanced show-scrollbar="{{false}}" class="transcript" scroll-top="{{scrollTop}}" bindscroll="onScroll" id="transcript">
+    <view wx:if="{{hiddenCount}}" class="older" hover-class="btn-hover" bindtap="showOlder">显示更早的 {{hiddenCount}} 条</view>
+    <view wx:if="{{loading}}" class="sys">— {{loading}} —</view>
+    <block wx:for="{{items}}" wx:key="id">
+      <view wx:if="{{item.t === 'msg'}}" class="msg {{item.role}}">
+        <view class="who">{{item.who}}</view>
+        <view class="bubble" data-id="{{item.id}}" bindlongpress="copy">
+          <rich-text wx:if="{{item.html}}" nodes="{{item.html}}" user-select></rich-text>
+          <text wx:else user-select>{{item.text}}</text>
+        </view>
+      </view>
+      <view wx:elif="{{item.t === 'tool'}}" class="tool {{item.err ? 'err' : ''}}" hidden="{{!showTools}}">
+        <view class="tool-sum" data-i="{{index}}" bindtap="toggleTool">
+          <text class="tool-name">{{item.name}}</text>
+          <text class="tool-desc ellipsis">{{item.desc}}</text>
+          <text class="time">{{item.time}}</text>
+        </view>
+        <view wx:if="{{item.open}}" class="tool-body" data-id="{{item.id}}" bindlongpress="copy">
+          <text user-select>{{item.body}}</text>
+          <block wx:if="{{item.out}}"><view class="label">输出</view><text user-select>{{item.out}}</text></block>
+        </view>
+      </view>
+      <view wx:elif="{{item.t === 'sys'}}" class="sys">— {{item.text}} —</view>
+      <view wx:elif="{{item.t === 'meta'}}" class="sys">⏱ {{item.text}}</view>
+      <view wx:elif="{{item.t === 'err'}}" class="msg error">
+        <view class="bubble" data-id="{{item.id}}" bindlongpress="copy"><text user-select>⚠ {{item.text}}</text></view>
+      </view>
+    </block>
+    <view wx:if="{{stream}}" class="msg assistant streaming">
+      <view class="who">{{agentLabel}} · 正在输出</view>
+      <view class="bubble"><rich-text nodes="{{stream}}" user-select></rich-text><text class="caret">▍</text></view>
+    </view>
+    <view wx:if="{{typing}}" class="typing">● 正在工作…</view>
+    <view class="tail"></view>
+  </scroll-view>
+
+  <scroll-view wx:if="{{pending.length}}" scroll-y class="pending">
+    <view wx:for="{{pending}}" wx:key="id" wx:for-item="p" wx:for-index="pi" class="perm">
+      <view class="perm-head"><text class="tag">{{p.tag}}</text><text class="perm-title">{{p.title}}</text></view>
+      <view wx:if="{{p.reason}}" class="perm-reason">{{p.reason}}</view>
+      <view wx:if="{{p.detailHtml}}" class="perm-detail md"><rich-text nodes="{{p.detailHtml}}" user-select></rich-text></view>
+      <view wx:elif="{{p.detail}}" class="perm-detail"><text user-select>{{p.detail}}</text></view>
+      <view wx:for="{{p.questions}}" wx:key="qid" wx:for-item="q" wx:for-index="qi" class="q">
+        <view class="q-title"><text wx:if="{{q.header}}" class="hdr">{{q.header}}</text>{{q.question}}{{q.multi ? '（可多选）' : ''}}</view>
+        <view class="q-opts">
+          <view wx:for="{{q.options}}" wx:key="label" wx:for-item="o" wx:for-index="oi" class="q-opt {{o.on ? 'on' : ''}}"
+                data-pi="{{pi}}" data-qi="{{qi}}" data-oi="{{oi}}" bindtap="pickOption">
+            {{o.label}}<view wx:if="{{o.desc}}" class="q-desc">{{o.desc}}</view>
+          </view>
+        </view>
+        <input class="input q-other" placeholder="或者自己写答案" placeholder-class="ph" data-pi="{{pi}}" data-qi="{{qi}}" bindinput="onOther" />
+      </view>
+      <textarea wx:if="{{p.feedback}}" class="textarea fb" auto-height maxlength="-1" placeholder="（可选）拒绝时告诉它原因或该怎么改"
+                placeholder-class="ph" data-pi="{{pi}}" bindinput="onFeedback" show-confirm-bar="{{false}}" />
+      <view class="perm-actions">
+        <view wx:for="{{p.buttons}}" wx:key="id" wx:for-item="b" class="btn {{b.style}} {{p.busy ? 'disabled' : ''}}" hover-class="btn-hover"
+              data-pi="{{pi}}" data-opt="{{b.id}}" bindtap="respond">{{b.label}}</view>
+      </view>
+      <view wx:for="{{p.hints}}" wx:key="*this" class="hint perm-hint">{{item}}</view>
+    </view>
+  </scroll-view>
+
+  <view class="composer">
+    <view wx:if="{{note}}" class="note">{{note}}</view>
+    <scroll-view wx:if="{{slash.length}}" scroll-y class="slash">
+      <view wx:for="{{slash}}" wx:key="name" class="slash-row" hover-class="card-hover" data-name="{{item.name}}" data-hint="{{item.hint}}" bindtap="pickSlash">
+        <text class="slash-cmd">/{{item.name}}{{item.hint ? ' ' + item.hint : ''}}</text>
+        <text class="slash-desc ellipsis">{{item.desc}}</text>
+        <text class="slash-src">{{item.src}}</text>
+      </view>
+    </scroll-view>
+    <view wx:if="{{atts.length}}" class="atts">
+      <view wx:for="{{atts}}" wx:key="uid" class="att {{item.loading ? 'loading' : ''}}">
+        <image wx:if="{{item.image}}" src="{{item.path}}" mode="aspectFill" class="att-img" />
+        <text wx:else class="ficon">📄</text>
+        <text class="att-name ellipsis">{{item.loading ? '上传中…' : item.name}}</text>
+        <text class="att-x" data-i="{{index}}" bindtap="removeAtt">✕</text>
+      </view>
+    </view>
+    <view class="input-row">
+      <view wx:if="{{!brain}}" class="icon-btn" hover-class="btn-hover" bindtap="attach">＋</view>
+      <textarea class="reply" value="{{text}}" auto-height maxlength="-1" show-confirm-bar="{{false}}" cursor-spacing="20"
+                disable-default-padding placeholder="{{placeholder}}" placeholder-class="ph" bindinput="onInput" />
+      <view wx:if="{{showInterrupt}}" class="btn danger stop" hover-class="btn-hover" bindtap="interrupt">■</view>
+      <view class="btn primary send {{sendDisabled ? 'disabled' : ''}}" hover-class="btn-hover" bindtap="send">{{sendLabel}}</view>
+    </view>
+    <view wx:if="{{!brain}}" class="pickers">
+      <picker range="{{models.labels}}" value="{{models.index}}" data-field="model" bindchange="onPick">
+        <view class="pick ellipsis">{{models.labels[models.index] || '默认模型'}} ▾</view>
+      </picker>
+      <picker range="{{efforts.labels}}" value="{{efforts.index}}" data-field="effort" bindchange="onPick">
+        <view class="pick ellipsis">{{efforts.labels[efforts.index] || '默认强度'}} ▾</view>
+      </picker>
+      <picker range="{{modes.labels}}" value="{{modes.index}}" data-field="mode" bindchange="onPick">
+        <view class="pick ellipsis {{modes.index === 3 ? 'full' : ''}}">{{modes.labels[modes.index]}} ▾</view>
+      </picker>
+    </view>
+  </view>
+</view>

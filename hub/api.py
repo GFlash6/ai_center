@@ -13,7 +13,7 @@ import platform
 import re
 import socket
 
-from .drivers import HUB_COMMANDS, MODE_ALIASES, MODES, Drivers
+from .drivers import DEFAULT_MODE, HUB_COMMANDS, MODE_ALIASES, MODES, Drivers
 from .model import Store
 from .sources import Watcher
 
@@ -31,7 +31,7 @@ class Api:
         self.label = up.get("label") or socket.gethostname()
         dirs = up.get("allow_dirs") or ["~"]
         self.allow_dirs = [os.path.realpath(os.path.expanduser(d)) for d in dirs]
-        self.max_mode = up.get("max_mode") or "auto"
+        self.max_mode = up.get("max_mode") or "full"
         if self.max_mode not in MODES:
             raise SystemExit(f"uplink.max_mode 只能是 {'/'.join(MODES)}")
 
@@ -111,7 +111,7 @@ class Api:
             return d.options(p.get("agent", ""))
         if method == "task":
             agents = [a for a in (p.get("agents") or [p.get("agent")]) if a]
-            mode = p.get("mode") or "ask"
+            mode = p.get("mode") or DEFAULT_MODE
             if remote:
                 self._check_dir(p.get("cwd", ""))
                 self._check_mode(mode)
@@ -139,7 +139,7 @@ class Api:
             if method == "send" and text.lower().startswith("/mode"):
                 self._check_mode(MODE_ALIASES.get(text[5:].strip().lower(), ""))
         if method == "send":
-            return d.send(key, p.get("prompt", ""), p.get("attachments"), p.get("mode") or "ask", opt("model"), opt("effort"))
+            return d.send(key, p.get("prompt", ""), p.get("attachments"), p.get("mode") or DEFAULT_MODE, opt("model"), opt("effort"))
         if method == "interrupt":
             d.interrupt(key)
             return {"ok": True}

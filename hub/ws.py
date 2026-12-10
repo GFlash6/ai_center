@@ -1,6 +1,6 @@
 """A small WebSocket (RFC 6455) client and server on the standard library: text frames, ping/pong, close.
 
-Messages are JSON objects, one per text frame. Reads time out after READ_TIMEOUT seconds; both ends ping
+Messages are JSON objects, one per text frame (recv_frame/send_bytes give raw messages, e.g. binary). Reads time out after READ_TIMEOUT seconds; both ends ping
 more often than that, so a silent timeout means the other end or the network path is gone.
 """
 from __future__ import annotations
@@ -61,6 +61,7 @@ class WebSocket:
         self._wlock = threading.Lock()    # one frame at a time
         self._buf = bytearray(buffered)
         self.closed = False
+        self.read_timeout = READ_TIMEOUT
 
     # ---- raw I/O ------------------------------------------------------------
     def _wait(self, want_write: bool, timeout: float):
@@ -151,6 +152,9 @@ class WebSocket:
     def send(self, obj: dict):
         self._frame(0x1, json.dumps(obj, ensure_ascii=False).encode("utf-8"))
 
+    def send_bytes(self, data: bytes):
+        self._frame(0x2, data)
+
     def ping(self):
         self._frame(0x9, b"")
 
@@ -170,10 +174,19 @@ class WebSocket:
     # ---- reading --------------------------------------------------------
     def recv(self) -> dict:
         """The next JSON message. Raises Closed when the connection ends or stays silent too long."""
-        parts: list[bytes] = []
-        size = 0
         while True:
-            deadline = time.monotonic() + READ_TIMEOUT
+            _op, data = self.recv_frame()
+            try:
+                return json.loads(data.decode("utf-8"))
+            except ValueError:
+                pass                        # ignore a malformed message
+
+    def recv_frame(self) -> tuple[int, bytes]:
+        """The next whole message as (opcode of its first frame: 1 text, 2 binary, payload)."""
+        parts: list[bytes] = []
+        size, first = 0, 0
+        while True:
+            deadline = time.monotonic() + self.read_timeout
             b1, b2 = self._read(2, deadline)
             op, n = b1 & 0x0F, b2 & 0x7F
             if n == 126:
@@ -199,12 +212,11 @@ class WebSocket:
             if op not in (0x0, 0x1, 0x2):
                 self.close()
                 raise Closed(f"bad opcode {op}")
+            if not parts:
+                first = op
             parts.append(data)
             if b1 & 0x80:
-                try:
-                    return json.loads(b"".join(parts).decode("utf-8"))
-                except ValueError:
-                    parts, size = [], 0     # ignore a malformed message
+                return first, b"".join(parts)
 
 
 def connect(url: str, headers: dict, cafile: str | None = None, timeout: float = 15) -> WebSocket:

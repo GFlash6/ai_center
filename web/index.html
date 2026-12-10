@@ -16,6 +16,7 @@
     <span class="conn" id="conn" title="与后端的实时连接">连接中…</span>
     <button class="ghost" id="notifyBtn" title="会话完成或需要确认时弹出桌面通知">🔔 通知：关</button>
     <button class="ghost" id="wxBtn" hidden title="用微信跟大脑对话">微信</button>
+    <button class="ghost" id="fsBtn" hidden title="用飞书跟大脑对话、收通知">飞书</button>
     <button class="ghost" id="logoutBtn" hidden>退出</button>
     <button class="primary" id="newTaskBtn">＋ 新任务</button>
   </div>
@@ -145,6 +146,21 @@
       <span class="spacer"></span>
       <button class="ghost" id="wxClose" type="button">关闭</button>
       <button class="primary" id="wxLogin" type="button">扫码连接</button>
+    </div>
+  </div>
+</dialog>
+<dialog id="fsDialog">
+  <div class="task-form">
+    <h3>飞书</h3>
+    <p class="hint">用飞书扫码，飞书会为你创建一个机器人。之后私聊它就是跟大脑说话；大脑的回复、任务完成、失败或需要确认的通知都会推到飞书，没有条数限制。只有扫码的人能用。</p>
+    <p id="fsState"></p>
+    <p id="fsBind" class="hint" hidden></p>
+    <div id="fsQr" class="wx-qr"></div>
+    <div class="form-actions">
+      <button class="danger" id="fsLogout" type="button" hidden>断开</button>
+      <span class="spacer"></span>
+      <button class="ghost" id="fsClose" type="button">关闭</button>
+      <button class="primary" id="fsLogin" type="button">扫码创建机器人</button>
     </div>
   </div>
 </dialog>

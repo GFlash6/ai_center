@@ -109,6 +109,7 @@ class Gateway:
         self.lock = threading.Lock()
         self.brain = None            # set by gateway.py when a brain is configured
         self.clawbot = None          # WeChat ClawBot channel, likewise
+        self.feishu = None           # Feishu channel, likewise
         self.fails: dict[str, list] = {}         # ip -> [count, locked_until]
         self.sessions_path = os.path.join(data_dir, "sessions.json")
         try:
@@ -260,7 +261,7 @@ class Gateway:
             return {"sessions": self.snapshot()}
         if method == "config":
             return {"nodes": self.nodes_public(), "hubCommands": HUB_COMMANDS, "modes": list(MODES), "multi": True,
-                    "brain": bool(self.brain), "clawbot": bool(self.clawbot)}
+                    "brain": bool(self.brain), "clawbot": bool(self.clawbot), "feishu": bool(self.feishu)}
         if method.startswith("clawbot"):
             if not self.clawbot:
                 raise ValueError("网关没有开启微信 ClawBot（python3 gateway.py clawbot）")
@@ -272,6 +273,15 @@ class Gateway:
             elif method == "clawbot_logout":
                 cb.logout()
             return cb.login_status()
+        if method.startswith("feishu"):
+            if not self.feishu:
+                raise ValueError("网关没有开启飞书（python3 gateway.py feishu）")
+            fs = self.feishu
+            if method == "feishu_login":
+                return fs.start_login()
+            if method == "feishu_logout":
+                fs.logout()
+            return fs.login_status()
         if method == "options":
             return self._node(p.get("node", "")).call("options", {"agent": p.get("agent", "")})
         if method in ("task", "upload", "read_file"):
@@ -331,6 +341,15 @@ class Gateway:
             if self.web_sessions.pop(sha256(cookie or ""), None):
                 self._save_sessions()
 
+    def logout_token(self, token: str):
+        """Log out an app (the mini program), which holds only the page token, not the cookie."""
+        with self.lock:
+            gone = [k for k, v in self.web_sessions.items() if token and hmac.compare_digest(v["token"], token)]
+            for k in gone:
+                del self.web_sessions[k]
+            if gone:
+                self._save_sessions()
+
     def page_token(self, cookie: str) -> str | None:
         s = self.web_sessions.get(sha256(cookie or ""))
         return s["token"] if s and s["exp"] > time.time() else None
@@ -368,6 +387,48 @@ def make_handler(gw: Gateway):
             self._error("请先登录", 401)
             return False
 
+        def _ws_events(self, sock: ws.WebSocket, token: str):
+            """The same events as /api/events, over a WebSocket: the WeChat mini program has no EventSource.
+
+            Each message is {"ev": name, "d": data}. Whatever the client sends is read and ignored (it only
+            keeps the connection alive). Ends when the client goes away or the login is revoked.
+            """
+            q = gw.subscribe()
+
+            def reader():
+                try:
+                    while True:
+                        sock.recv()
+                except ws.Closed:
+                    pass
+                finally:
+                    sock.close()
+                    try:
+                        q.put_nowait(None)
+                    except queue.Full:
+                        pass
+
+            try:
+                sock.send({"ev": "snapshot", "d": {"sessions": gw.snapshot()}})
+                sock.send({"ev": "nodes", "d": {"nodes": gw.nodes_public()}})
+                threading.Thread(target=reader, daemon=True, name="app-ws").start()
+                while not sock.closed:
+                    try:
+                        item = q.get(timeout=ws.PING_EVERY)
+                    except queue.Empty:
+                        if not gw.token_ok(token):
+                            break
+                        sock.ping()
+                        continue
+                    if item is None:
+                        break
+                    sock.send({"ev": item[0], "d": item[1]})
+            except ws.Closed:
+                pass
+            finally:
+                gw.unsubscribe(q)
+                sock.close()
+
         def do_GET(self):
             path = urlparse(self.path).path
             if path == "/node":
@@ -395,10 +456,17 @@ def make_handler(gw: Gateway):
                     return self._sse(q, [("snapshot", {"sessions": gw.snapshot()}), ("nodes", {"nodes": gw.nodes_public()})])
                 finally:
                     gw.unsubscribe(q)
+            if path == "/api/ws":
+                sock = ws.accept(self)
+                if sock:
+                    self._ws_events(sock, self._query().get("t", ""))
+                return
             if path in GET_API:
                 return self._run(gw.call, GET_API[path], self._query())
             if path == "/api/clawbot":
                 return self._run(gw.call, "clawbot", {})
+            if path == "/api/feishu":
+                return self._run(gw.call, "feishu", {})
             return self._error("not found", 404)
 
         def do_POST(self):
@@ -413,17 +481,23 @@ def make_handler(gw: Gateway):
                     return self._error(str(e), 429)
                 if not cookie:
                     return self._error("密码不对", 401)
+                if body.get("client"):      # an app (the WeChat mini program) keeps the token itself, no cookie
+                    return self._json({"ok": True, "token": gw.page_token(cookie)})
                 return self._send(200, b'{"ok":true}', extra={
                     "Set-Cookie": f"center_s={cookie}; Max-Age={SESSION_DAYS * 86400}; Path=/; HttpOnly; Secure; SameSite=Strict"})
             if not self._authed(False):
                 return
             if path == "/logout":
+                if not self._cookie():
+                    gw.logout_token(self.headers.get("X-Center-Token", ""))
                 gw.logout(self._cookie())
                 return self._send(200, b'{"ok":true}', extra={"Set-Cookie": "center_s=; Max-Age=0; Path=/; HttpOnly; Secure; SameSite=Strict"})
             if path in POST_API:
                 return self._run(gw.call, POST_API[path], body)
             if path in ("/api/clawbot/login", "/api/clawbot/verify", "/api/clawbot/logout"):
                 return self._run(gw.call, "clawbot_" + path.rsplit("/", 1)[1], body)
+            if path in ("/api/feishu/login", "/api/feishu/logout"):
+                return self._run(gw.call, "feishu_" + path.rsplit("/", 1)[1], body)
             return self._error("not found", 404)
 
     return Handler
@@ -463,12 +537,35 @@ class TLSServer(ThreadingHTTPServer):
     daemon_threads = True
     request_queue_size = 64
 
-    def __init__(self, addr, handler, ctx: ssl.SSLContext | None):
-        self.ctx = ctx
+    def __init__(self, addr, handler, ctx: ssl.SSLContext | None, files: tuple[str, str] | None = None):
+        self.ctx, self.files = ctx, files
+        self.mtime, self.checked = self._mtime(), time.time()
         super().__init__(addr, handler)
+
+    def _mtime(self) -> float:
+        try:
+            return max(os.path.getmtime(f) for f in self.files) if self.files else 0.0
+        except OSError:
+            return 0.0
+
+    def _reload(self):
+        """Pick up a renewed certificate (e.g. Let's Encrypt) without a restart; checked once a minute at most."""
+        now = time.time()
+        if not self.files or now - self.checked < 60:
+            return
+        self.checked = now
+        m = self._mtime()
+        if m and m != self.mtime:
+            try:
+                self.ctx = tls_context(*self.files)
+                self.mtime = m
+                print(f"[网关] 已重新加载证书 {self.files[0]}")
+            except (OSError, ssl.SSLError) as e:
+                print(f"[网关] 证书重新加载失败，继续用旧的：{e}")
 
     def get_request(self):
         sock, addr = self.socket.accept()
+        self._reload()
         if self.ctx:   # the TLS handshake happens in the request thread, so a slow client cannot stall accept()
             sock = self.ctx.wrap_socket(sock, server_side=True, do_handshake_on_connect=False)
         return sock, addr
@@ -487,15 +584,19 @@ class TLSServer(ThreadingHTTPServer):
         pass       # scanners and dropped connections; nothing to log
 
 
-def serve(gw: Gateway, host: str, port: int, cert: str | None, key: str | None) -> TLSServer:
-    ctx = None
-    if cert:
-        ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
-        ctx.minimum_version = ssl.TLSVersion.TLSv1_2
-        ctx.load_cert_chain(cert, key)
+def tls_context(cert: str, key: str) -> ssl.SSLContext:
+    ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    ctx.minimum_version = ssl.TLSVersion.TLSv1_2
+    ctx.load_cert_chain(cert, key)
+    return ctx
+
+
+def serve(gw: Gateway, host: str, port: int, cert: str | None, key: str | None, reload: bool = False) -> TLSServer:
+    """reload: watch cert/key for changes (for a certificate that renews itself, like the mini program's domain)."""
+    ctx = tls_context(cert, key) if cert else None
     fam = socket.AF_INET6 if ":" in host else socket.AF_INET
     TLSServer.address_family = fam
-    return TLSServer((host, port), make_handler(gw), ctx)
+    return TLSServer((host, port), make_handler(gw), ctx, (cert, key) if cert and reload else None)
 
 
 __all__ = ["Gateway", "serve", "hash_password", "sha256", "WEB_DIR"]
