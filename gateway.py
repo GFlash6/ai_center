@@ -320,7 +320,7 @@ def cmd_run(a):
     if cb.get("enabled") and gw.brain:
         from hub.clawbot import ClawBot, qr_svg
         gw.clawbot = ClawBot(gw.brain, cb, lambda: save(cfg), GW_DIR)
-        print("微信 ClawBot：" + ("已连接" if cb.get("token") else "未连接，在网页右上角「微信」里扫码")
+        print("微信 ClawBot：" + ("有登录记录，正在连接（失效的话日志会提示重新扫码）" if cb.get("token") else "未连接，在网页右上角「微信」里扫码")
               + ("" if qr_svg("x") else "（没装 qrencode，二维码只能显示成链接）"))
     env_app = bool(os.environ.get("FEISHU_APP_ID") and os.environ.get("FEISHU_APP_SECRET"))
     fc = cfg.get("feishu") or {}

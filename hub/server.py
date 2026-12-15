@@ -16,7 +16,8 @@ from .api import Api
 
 WEB_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "web")
 MAX_BODY = 40 * 1024 * 1024
-GET_API = {"/api/sessions": "sessions", "/api/config": "config", "/api/session": "session", "/api/options": "options"}
+GET_API = {"/api/sessions": "sessions", "/api/config": "config", "/api/session": "session", "/api/options": "options",
+           "/api/doc": "doc"}
 POST_API = {f"/api/{m}": m for m in ("task", "send", "interrupt", "respond", "settings", "close", "upload")}
 
 

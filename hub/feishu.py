@@ -42,7 +42,7 @@ from urllib.parse import parse_qs, quote, urlparse
 
 from . import ws
 from .clawbot import qr_svg
-from .wechat import plain
+from .mdtext import feishu as feishu_md, plain
 
 BASE = {"feishu": "https://open.feishu.cn", "lark": "https://open.larksuite.com"}
 ACCOUNTS = {"feishu": "https://accounts.feishu.cn", "lark": "https://accounts.larksuite.com"}
@@ -666,7 +666,7 @@ class Feishu:
 
     def _send_to(self, to: str, text: str):
         """Markdown as a rich-text post; plain text if Feishu will not take that."""
-        for part in split(text):
+        for part in split(feishu_md(text)):
             try:
                 self._post(to, "post", {"zh_cn": {"content": [[{"tag": "md", "text": part}]]}})
             except RuntimeError as e:

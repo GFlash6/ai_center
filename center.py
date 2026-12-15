@@ -68,10 +68,17 @@ def main():
     ap = argparse.ArgumentParser(description="AI 中控台")
     ap.add_argument("--port", type=int, default=int(os.environ.get("CENTER_PORT", 8790)))
     ap.add_argument("--open", action="store_true", help="启动后打开浏览器；已在运行时只打开页面")
+    ap.add_argument("--attach", type=float, metavar="秒", help="不自己启动：等已在运行（比如后台服务）的中控台就绪，最多等这么久")
     ap.add_argument("--version", action="version", version=f"AI 中控台 {__version__}")
     args = ap.parse_args()
     sys.stdout.reconfigure(line_buffering=True, errors="replace")
     url = f"http://127.0.0.1:{args.port}"
+    if args.attach is not None:
+        deadline = time.time() + args.attach
+        while not already_running(args.port):
+            if time.time() > deadline:
+                sys.exit(f"{args.attach:.0f} 秒内没有等到 {url}")
+            time.sleep(0.3)
     if already_running(args.port):
         print(f"已在运行：{url}")
         if args.open:

@@ -17,6 +17,7 @@
     <button class="ghost" id="notifyBtn" title="会话完成或需要确认时弹出桌面通知">🔔 通知：关</button>
     <button class="ghost" id="wxBtn" hidden title="用微信跟大脑对话">微信</button>
     <button class="ghost" id="fsBtn" hidden title="用飞书跟大脑对话、收通知">飞书</button>
+    <button class="ghost" id="xferBtn" hidden title="在两台电脑之间直传文件（IPv6，网关只牵线）">⇄ 传文件</button>
     <button class="ghost" id="logoutBtn" hidden>退出</button>
     <button class="primary" id="newTaskBtn">＋ 新任务</button>
   </div>
@@ -58,6 +59,7 @@
         <div class="usage" id="sUsage"></div>
         <div class="sess-actions">
           <label class="toggle"><input type="checkbox" id="showTools" checked> 显示工具调用</label>
+          <button class="ghost small" id="docBtn" title="打开这台电脑上的 Markdown 文档（消息里的 .md 路径也可以直接点开）">📄 看文档</button>
           <button class="ghost small" id="copyCmd" title="复制在终端里接着这个会话的命令">复制续接命令</button>
           <button class="ghost small" id="closeBtn" hidden title="结束中控为这个会话开的后台进程；下次发消息会自动重开">断开</button>
         </div>
@@ -164,7 +166,46 @@
     </div>
   </div>
 </dialog>
+<dialog id="xferDialog">
+  <div class="task-form">
+    <h3>电脑之间传文件</h3>
+    <p class="hint">数据走两台电脑之间的 IPv6 直传（TLS 加密），网关只负责牵线，不经过服务器。中断后自动续传；两端整文件 SHA256 一致才算完成。只能取各电脑允许目录里的文件。</p>
+    <div class="row">
+      <div class="col"><label class="field-label" for="xferFrom">从</label><select id="xferFrom"></select></div>
+      <div class="col"><label class="field-label" for="xferTo">到</label><select id="xferTo"></select></div>
+    </div>
+    <label class="field-label" for="xferPath">源文件完整路径</label>
+    <input id="xferPath" placeholder="/home/…/model-00001-of-00004.safetensors" autocomplete="off">
+    <label class="field-label" for="xferDest">存到目标电脑的哪个目录（可不填）</label>
+    <input id="xferDest" placeholder="默认：目标电脑允许目录下的 AgentCenter-传输" autocomplete="off">
+    <p class="hint" id="xferHint"></p>
+    <p class="form-error" id="xferError"></p>
+    <div class="form-actions">
+      <span class="spacer"></span>
+      <button class="ghost" id="xferClose" type="button">关闭</button>
+      <button class="primary" id="xferStart" type="button">开始传输</button>
+    </div>
+    <div class="xfer-list" id="xferList"></div>
+  </div>
+</dialog>
+<dialog id="docDialog" class="doc-dialog">
+  <div class="doc-head">
+    <button class="ghost small" id="docBack" type="button" hidden title="返回上一个文档">‹</button>
+    <div class="doc-title"><b id="docName"></b><span id="docMeta"></span></div>
+    <button class="ghost small" id="docRaw" type="button" title="切换渲染 / Markdown 源码">源码</button>
+    <button class="ghost small" id="docCopy" type="button" title="复制文档内容">复制</button>
+    <button class="ghost small" id="docReload" type="button" title="重新读取">刷新</button>
+    <button class="ghost small" id="docClose" type="button" title="关闭（Esc）">✕</button>
+  </div>
+  <form class="doc-open" id="docOpenForm">
+    <select id="docNode" hidden title="哪台电脑"></select>
+    <input id="docPathInput" placeholder="文档的完整路径，比如 ~/project/README.md" autocomplete="off" spellcheck="false">
+    <button class="ghost small" type="submit">打开</button>
+  </form>
+  <div class="doc-body md-doc" id="docBody"></div>
+</dialog>
 <div class="toast" id="toast" hidden></div>
+<script src="/static/md.js"></script>
 <script src="/static/app.js"></script>
 </body>
 </html>

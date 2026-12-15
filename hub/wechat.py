@@ -20,19 +20,11 @@ import urllib.request
 import xml.etree.ElementTree as ET
 from collections import OrderedDict
 
+from .mdtext import plain  # noqa: F401  (clawbot imports it from here)
+
 API = "https://api.weixin.qq.com"
 CHUNK_BYTES = 1800          # WeChat cuts text messages at about 2 KB
 MAX_BIND_FAILS = 20
-
-
-def plain(text: str) -> str:
-    """WeChat shows no markdown: drop the markup, keep the words."""
-    text = re.sub(r"```\w*\n?", "", text)
-    text = re.sub(r"\*\*(.+?)\*\*|__(.+?)__", lambda m: m.group(1) or m.group(2), text)
-    text = re.sub(r"`([^`]+)`", r"\1", text)
-    text = re.sub(r"^#{1,6}\s*", "", text, flags=re.M)
-    text = re.sub(r"\[([^\]]+)\]\((https?://[^)]+)\)", r"\1 \2", text)
-    return text.strip()
 
 
 def chunks(text: str) -> list[str]:

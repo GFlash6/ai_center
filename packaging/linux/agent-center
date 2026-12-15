@@ -1,4 +1,25 @@
 #!/bin/sh
 # AI 中控台：用随包的 Python 运行。配置在 ~/.config/agent-center/
+#   agent-center [--port N] [--open]   在前台运行；已在运行时只打开页面
+#   agent-center --desktop             桌面图标用：启动后台服务，等它就绪后打开页面
 HERE=$(dirname "$(readlink -f "$0")")
-exec "$HERE/python/bin/python3" -I "$HERE/app/center.py" "$@"
+PY="$HERE/python/bin/python3"
+APP="$HERE/app/center.py"
+
+if [ "${1:-}" = "--desktop" ]; then
+  shift
+  if command -v systemctl >/dev/null 2>&1 && systemctl --user cat agent-center >/dev/null 2>&1; then
+    systemctl --user start agent-center
+    "$PY" -I "$APP" --attach 20 --open "$@" && exit 0
+    msg="后台服务没有启动起来。查看原因：journalctl --user -u agent-center -n 30"
+    command -v notify-send >/dev/null 2>&1 && notify-send "AI 中控台" "$msg"
+    echo "$msg" >&2
+    exit 1
+  fi
+  # 没有 systemd 用户服务：直接在后台运行，输出写到日志
+  LOG="${XDG_CONFIG_HOME:-$HOME/.config}/agent-center/agent-center.log"
+  mkdir -p "$(dirname "$LOG")"
+  nohup "$PY" -I "$APP" --open "$@" >>"$LOG" 2>&1 &
+  exit 0
+fi
+exec "$PY" -I "$APP" "$@"

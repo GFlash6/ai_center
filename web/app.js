@@ -12,6 +12,7 @@ const BRAIN_COMMANDS = [
   { name: "允许", hint: "[序号]", desc: "直连时：允许它的权限请求" },
   { name: "拒绝", hint: "[序号] [理由]", desc: "直连时：拒绝它的权限请求" },
   { name: "停", hint: "", desc: "打断（直连时打断那个 Agent）" },
+  { name: "看", hint: "路径", desc: "显示一个 Markdown 文档（直连时相对路径按会话目录算）" },
   { name: "状态", hint: "", desc: "现在是大脑还是直连" },
   { name: "清空", hint: "", desc: "清空大脑的对话和关注列表" },
   { name: "帮助", hint: "", desc: "命令说明" },
@@ -141,52 +142,9 @@ function shortPath(p, node) {
   return p;
 }
 
-function inline(s) {
-  return s
-    .replace(/`([^`]+)`/g, "<code>$1</code>")
-    .replace(/\*\*([^*]+)\*\*/g, "<b>$1</b>")
-    .replace(/\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)/g, '<a href="$2" target="_blank" rel="noopener">$1</a>');
-}
-
-// Small markdown subset; input is escaped first so nothing from transcripts becomes HTML.
-function md(text) {
-  const out = [];
-  const parts = String(text).split(/```/);
-  parts.forEach((part, i) => {
-    if (i % 2 === 1) {
-      out.push(`<pre><code>${esc(part.replace(/^[\w+-]*\n/, ""))}</code></pre>`);
-      return;
-    }
-    const lines = esc(part).split("\n");
-    let para = [], list = null, table = [];
-    const flushPara = () => { if (para.length) out.push(`<p>${inline(para.join("<br>"))}</p>`); para = []; };
-    const flushList = () => { if (list) out.push(`<${list.tag}>${list.items.map((x) => `<li>${inline(x)}</li>`).join("")}</${list.tag}>`); list = null; };
-    const flushTable = () => {
-      if (!table.length) return;
-      const rows = table.filter((r) => !/^\|?\s*:?-{2,}/.test(r));
-      out.push("<table>" + rows.map((r, ri) => "<tr>" + r.replace(/^\||\|$/g, "").split("|")
-        .map((c) => ri === 0 ? `<th>${inline(c.trim())}</th>` : `<td>${inline(c.trim())}</td>`).join("") + "</tr>").join("") + "</table>");
-      table = [];
-    };
-    for (const line of lines) {
-      const h = line.match(/^(#{1,4})\s+(.*)/);
-      const ul = line.match(/^\s*[-*]\s+(.*)/);
-      const ol = line.match(/^\s*\d+[.)]\s+(.*)/);
-      if (/^\s*\|.*\|\s*$/.test(line)) { flushPara(); flushList(); table.push(line.trim()); continue; }
-      flushTable();
-      if (h) { flushPara(); flushList(); out.push(`<h${h[1].length + 1}>${inline(h[2])}</h${h[1].length + 1}>`); }
-      else if (ul || ol) {
-        flushPara();
-        const tag = ul ? "ul" : "ol";
-        if (!list || list.tag !== tag) { flushList(); list = { tag, items: [] }; }
-        list.items.push((ul || ol)[1]);
-      } else if (!line.trim()) { flushPara(); flushList(); }
-      else { flushList(); para.push(line); }
-    }
-    flushPara(); flushList(); flushTable();
-  });
-  return out.join("");
-}
+// Markdown → HTML: web/md.js (shared with the mini program). Input is escaped there, so nothing from a
+// transcript or a document becomes markup.
+const md = (text, opts) => MD.render(text, opts);
 
 function fillSelect(sel, items, value, emptyLabel) {
   const opts = [];
@@ -214,13 +172,58 @@ function visible(s) {
   return true;
 }
 
-function groupOf(s) {
-  if (isBrain(s)) return "调度大脑";
-  if (s.status === "waiting" || s.status === "failed") return "需要你处理";
-  if (s.status === "busy") return "运行中";
-  if (s.status === "idle") return "在线空闲";
-  return "最近会话";
+// Sessions are shown by project: one folder per (computer, working directory). Sessions started in the
+// home directory (or with no directory) are loose chats and go under 最近.
+const PROJECT_ROWS = 5;      // sessions shown per project before 展开显示
+const PROJECT_LIMIT = 8;     // projects shown before 更多项目
+const LOOSE_ROWS = 15;
+// temp folders and hidden folders (~/.cache/…) hold throwaway runs, not projects
+const TEMP_DIR = /^\/(tmp|var\/tmp|private\/tmp)(\/|$)|[\\/]AppData[\\/]Local[\\/]Temp([\\/]|$)|[\\/]\.[^\\/]+/i;
+const trimSlash = (p) => (p || "").replace(/[\\/]+$/, "");
+const baseName = (p) => trimSlash(p).split(/[\\/]/).pop() || p;
+
+function projectOf(s) {
+  const cwd = trimSlash(s.cwd);
+  const home = trimSlash(nodeInfo(s.node)?.home);
+  if (!cwd || cwd === home || cwd === "~" || /^([A-Za-z]:)?$/.test(cwd) || TEMP_DIR.test(cwd)) return null;
+  return `${s.node || ""}|${cwd}`;
 }
+
+function nodeTag(s) {
+  return multi() ? `<span class="node${offline(s) ? " off" : ""}" title="${offline(s) ? "这台电脑离线" : "所在电脑"}">${esc(s.nodeLabel || s.node)}</span>` : "";
+}
+
+function bigCard(s) {
+  const sub = isBrain(s) ? `派活 · 跟进 · 汇报${s.watching ? ` · 关注 ${s.watching} 个会话` : ""}`
+    : [SURFACE[s.surface] || s.surface, shortPath(s.cwd, s.node)].filter(Boolean).join(" · ");
+  const reply = s.lastReply || s.lastUser;
+  const pend = s.pending?.length ? `<span class="pend" title="待确认">${s.pending.length}</span>` : "";
+  const hub = s.drv ? `<span class="hub" title="中控台正在连接这个会话">中控</span>` : "";
+  return `<div class="card${s.key === state.selected ? " sel" : ""}${offline(s) ? " offline" : ""}" data-key="${esc(s.key)}">
+    <div class="card-top"><span class="dot ${s.status}" title="${STATUS[s.status]}"></span>
+      <span class="badge ${s.agent}">${AGENT[s.agent] || s.agent}</span>
+      <span class="card-title">${esc(s.title)}</span>${pend}${hub}<span class="card-time">${ago(s.updated)}</span></div>
+    <div class="card-sub">${isBrain(s) ? "" : nodeTag(s)}${esc(sub)}</div>
+    ${reply ? `<div class="card-reply">${esc(reply)}</div>` : ""}</div>`;
+}
+
+function rowItem(s, withNode) {
+  const pend = s.pending?.length ? `<span class="pend" title="待确认">${s.pending.length}</span>` : "";
+  const tip = [s.title, s.lastReply || s.lastUser].filter(Boolean).join("\n\n").slice(0, 400);
+  return `<div class="card mini${s.key === state.selected ? " sel" : ""}${offline(s) ? " offline" : ""}" data-key="${esc(s.key)}" title="${esc(tip)}">
+    <span class="dot ${s.status}" title="${STATUS[s.status]}"></span>
+    <span class="card-title">${esc(s.title)}</span>${pend}${withNode ? nodeTag(s) : ""}
+    <span class="badge mini ${s.agent}">${AGENT[s.agent] || s.agent}</span>
+    <span class="card-time">${ago(s.updated)}</span></div>`;
+}
+
+function moreRow(key, hidden, open) {
+  if (!hidden && !open) return "";
+  return `<div class="more" data-more="${esc(key)}">${open ? "收起" : `展开显示（还有 ${hidden} 个）`}</div>`;
+}
+
+const collapsed = new Set(JSON.parse(localStorage.getItem("center.collapsed") || "[]"));
+const expanded = new Set();
 
 let listQueued = false;
 function renderList() {
@@ -228,28 +231,64 @@ function renderList() {
   listQueued = true;
   requestAnimationFrame(() => {
     listQueued = false;
-    const items = [...state.sessions.values()].filter(visible)
-      .sort((a, b) => (isBrain(b) - isBrain(a)) || (ORDER[a.status] - ORDER[b.status]) || (b.updated - a.updated));
-    const shown = items.slice(0, 300);
-    let html = "", group = "";
-    for (const s of shown) {
-      const g = groupOf(s);
-      if (g !== group) { html += `<div class="group-title">${g}</div>`; group = g; }
-      const sub = isBrain(s) ? `派活 · 跟进 · 汇报${s.watching ? ` · 关注 ${s.watching} 个会话` : ""}`
-        : [SURFACE[s.surface] || s.surface, shortPath(s.cwd, s.node)].filter(Boolean).join(" · ");
-      const node = multi() && !isBrain(s) ? `<span class="node${offline(s) ? " off" : ""}" title="${offline(s) ? "这台电脑离线" : "所在电脑"}">${esc(s.nodeLabel || s.node)}</span>` : "";
-      const reply = s.lastReply || s.lastUser;
-      const pend = s.pending?.length ? `<span class="pend" title="待确认">${s.pending.length}</span>` : "";
-      const hub = s.drv ? `<span class="hub" title="中控台正在连接这个会话">中控</span>` : "";
-      html += `<div class="card${s.key === state.selected ? " sel" : ""}${offline(s) ? " offline" : ""}" data-key="${esc(s.key)}">
-        <div class="card-top"><span class="dot ${s.status}" title="${STATUS[s.status]}"></span>
-          <span class="badge ${s.agent}">${AGENT[s.agent] || s.agent}</span>
-          <span class="card-title">${esc(s.title)}</span>${pend}${hub}<span class="card-time">${ago(s.updated)}</span></div>
-        <div class="card-sub">${node}${esc(sub)}</div>
-        ${reply ? `<div class="card-reply">${esc(reply)}</div>` : ""}</div>`;
+    const items = [...state.sessions.values()].filter(visible).sort((a, b) => b.updated - a.updated);
+    const searching = Boolean(state.query);
+    let html = "";
+
+    const brain = items.filter(isBrain);
+    const urgent = items.filter((s) => !isBrain(s) && (s.status === "waiting" || s.status === "failed"))
+      .sort((a, b) => ORDER[a.status] - ORDER[b.status] || b.updated - a.updated);
+    html += brain.map(bigCard).join("");
+    if (urgent.length) html += `<div class="group-title">需要你处理</div>` + urgent.map(bigCard).join("");
+
+    const projects = new Map();
+    const loose = [];
+    for (const s of items) {
+      if (isBrain(s)) continue;
+      const k = projectOf(s);
+      if (!k) { loose.push(s); continue; }
+      if (!projects.has(k)) projects.set(k, []);
+      projects.get(k).push(s);
     }
-    if (!shown.length) html = `<div class="group-title">没有符合条件的会话</div>`;
-    if (items.length > shown.length) html += `<div class="group-title">还有 ${items.length - shown.length} 个，用搜索缩小范围</div>`;
+
+    if (projects.size) {
+      html += `<div class="group-title">项目 <span class="count">${projects.size}</span></div>`;
+      // the same folder name in two places: add the parent folder to tell them apart
+      const names = {};
+      for (const k of projects.keys()) { const n = baseName(k.split("|").slice(1).join("|")); names[n] = (names[n] || 0) + 1; }
+      const allProjects = expanded.has("~projects") || searching;
+      let n = 0;
+      for (const [k, list] of projects) {      // insertion order = most recent activity first
+        if (!allProjects && n++ >= PROJECT_LIMIT) break;
+        const s0 = list[0];
+        const name = baseName(s0.cwd);
+        const parent = names[name] > 1 ? baseName(trimSlash(s0.cwd).slice(0, -name.length)) : "";
+        const closed = collapsed.has(k) && !searching;
+        const open = expanded.has(k) || searching;
+        const busy = list.some((s) => s.status === "busy");
+        const shown = closed ? [] : open ? list : list.slice(0, PROJECT_ROWS);
+        html += `<div class="proj${closed ? " closed" : ""}" data-proj="${esc(k)}" title="${esc(shortPath(s0.cwd, s0.node))}">
+          <span class="chev">${closed ? "▸" : "▾"}</span><span class="folder">${closed ? "📁" : "📂"}</span>
+          <span class="proj-name">${esc(name)}</span>${parent ? `<span class="proj-parent">${esc(parent)}</span>` : ""}${nodeTag(s0)}
+          ${busy ? `<span class="dot busy" title="有会话在运行"></span>` : ""}
+          <span class="proj-count">${list.length}</span>
+          <button class="proj-new" data-new="${esc(k)}" title="在这个目录下发新任务">＋</button></div>`;
+        if (closed) continue;
+        html += `<div class="proj-items">` + shown.map((s) => rowItem(s, false)).join("")
+          + (searching ? "" : moreRow(k, list.length - shown.length, expanded.has(k))) + `</div>`;
+      }
+      if (!searching && projects.size > PROJECT_LIMIT) {
+        html += `<div class="more proj-more" data-more="~projects">${allProjects ? "收起项目" : `更多项目（还有 ${projects.size - PROJECT_LIMIT} 个）`}</div>`;
+      }
+    }
+
+    if (loose.length) {
+      const open = expanded.has("~loose") || searching;
+      const shown = open ? loose : loose.slice(0, LOOSE_ROWS);
+      html += `<div class="group-title">最近</div>` + shown.map((s) => rowItem(s, true)).join("")
+        + (searching ? "" : moreRow("~loose", loose.length - shown.length, expanded.has("~loose")));
+    }
+    if (!items.length) html = `<div class="group-title">没有符合条件的会话</div>`;
     $("#list").innerHTML = html;
     renderStats();
   });
@@ -462,7 +501,7 @@ function appendMessages(msgs, initial = false) {
     }
     if (role === "tool") {
       const first = m.text.split("\n")[0];
-      t.insertAdjacentHTML("beforeend", `<details class="tool-row"><summary><span class="tool-name">⚙ ${esc(m.name || "tool")}</span><span class="tool-desc">${esc(first)}</span><span class="card-time">${clock(m.ts)}</span></summary><div class="tool-body">${esc(m.text)}</div></details>`);
+      t.insertAdjacentHTML("beforeend", `<details class="tool-row"><summary><span class="tool-name">⚙ ${esc(m.name || "tool")}</span><span class="tool-desc">${esc(first)}</span>${docButtons(m.text)}<span class="card-time">${clock(m.ts)}</span></summary><div class="tool-body">${esc(m.text)}</div></details>`);
       continue;
     }
     const who = role === "user" ? "你" : (m.who || AGENT[state.sessions.get(state.selected)?.agent] || "AI");
@@ -473,8 +512,9 @@ function appendMessages(msgs, initial = false) {
     } else if (role === "error") {
       t.insertAdjacentHTML("beforeend", `<div class="msg error"><div class="bubble">⚠ ${esc(m.text)}</div></div>`);
     } else {
-      const body = role === "assistant" ? md(m.text) : esc(m.text);
-      t.insertAdjacentHTML("beforeend", `<div class="msg ${role}"><div class="who">${who}${m.via ? " · " + esc(m.via) : ""} · ${clock(m.ts)}</div><div class="bubble">${body}</div></div>`);
+      const body = md(m.text);
+      const docAttr = m.doc ? ` data-doc-node="${esc(m.doc.node || "")}" data-doc-base="${esc(MD.dirname(m.doc.path || ""))}"` : "";
+      t.insertAdjacentHTML("beforeend", `<div class="msg ${role}${m.doc ? " doc-msg" : ""}"${docAttr}><div class="who">${who}${m.via ? " · " + esc(m.via) : ""} · ${clock(m.ts)}</div><div class="bubble">${body}</div></div>`);
     }
   }
   keepTail();
@@ -747,6 +787,11 @@ function connect() {
     renderList();
     renderHead();
   });
+  es.addEventListener("xfer", (e) => {
+    const t = JSON.parse(e.data);
+    state.xfers.set(t.id, t);
+    renderXfers();
+  });
   es.addEventListener("redirect", (e) => {
     const d = JSON.parse(e.data);
     if (state.selected === d.from) setTimeout(() => select(d.to), 50);
@@ -830,16 +875,18 @@ function fillTaskNode(keepCwd) {
   $("#modeHint").textContent = MODE_HINT[mode];
 }
 
-async function openTaskDialog() {
+async function openTaskDialog(preset) {
+  if (preset instanceof Event) preset = null;
   state.config = await api("/api/config").catch(() => state.config);
   const nodes = state.config?.nodes || [];
   const cur = state.sessions.get(state.selected);
-  const want = [cur?.node, localStorage.getItem("center.node"), ...nodes.map((n) => n.id)]
+  const want = [preset?.node, cur?.node, localStorage.getItem("center.node"), ...nodes.map((n) => n.id)]
     .find((id) => id != null && nodes.some((n) => n.id === id && n.online)) ?? nodes[0]?.id ?? "";
   $("#taskNodeRow").hidden = !multi();
   fillSelect($("#taskNode"), nodes.map((n) => ({ id: n.id, label: n.label + (n.online ? "" : "（离线）") })), want);
   [...$("#taskNode").options].forEach((o) => (o.disabled = !nodeInfo(o.value)?.online));
   fillTaskNode(true);
+  if (preset?.cwd && (preset.node || "") === ($("#taskNode").value || "")) $("#taskCwd").value = preset.cwd;
   $("#taskError").textContent = "";
   $("#taskDialog").showModal();
   $("#taskPrompt").focus();
@@ -881,6 +928,24 @@ async function submitTask(e) {
 
 // ------------------------------------------------------------------ wiring
 $("#list").addEventListener("click", (e) => {
+  const add = e.target.closest("[data-new]");
+  if (add) {
+    const [node, ...cwd] = add.dataset.new.split("|");
+    return openTaskDialog({ node, cwd: cwd.join("|") });
+  }
+  const proj = e.target.closest("[data-proj]");
+  if (proj) {
+    const k = proj.dataset.proj;
+    collapsed.has(k) ? collapsed.delete(k) : collapsed.add(k);
+    localStorage.setItem("center.collapsed", JSON.stringify([...collapsed]));
+    return renderList();
+  }
+  const more = e.target.closest("[data-more]");
+  if (more) {
+    const k = more.dataset.more;
+    expanded.has(k) ? expanded.delete(k) : expanded.add(k);
+    return renderList();
+  }
   const card = e.target.closest(".card");
   if (card) select(card.dataset.key);
 });
@@ -1048,9 +1113,222 @@ api("/api/config").then((c) => {
   $("#logoutBtn").hidden = !c.multi;
   $("#wxBtn").hidden = !c.clawbot;
   $("#fsBtn").hidden = !c.feishu;
+  $("#xferBtn").hidden = !c.multi;
   renderNodeChips();
   renderList();
   // on a wide screen, open the brain first; on a phone the list comes first
   if (c.brain && !state.selected && matchMedia("(min-width: 901px)").matches) select("brain/main");
 }).catch(() => {});
 connect();
+
+// ------------------------------------------------------------------ file transfer between computers
+state.xfers = new Map();
+state.xferNodes = [];
+const XFER_ACTIVE = ["preparing", "connecting", "hashing", "running", "verifying", "retrying"];
+
+function fmtBytes(n) {
+  n = Number(n || 0);
+  const u = ["B", "KB", "MB", "GB", "TB"];
+  let i = 0;
+  while (n >= 1024 && i < u.length - 1) { n /= 1024; i++; }
+  return (i ? n.toFixed(n >= 100 ? 0 : 1) : n) + " " + u[i];
+}
+function fmtDur(s) {
+  if (s == null || !isFinite(s)) return "—";
+  s = Math.round(s);
+  if (s < 60) return s + " 秒";
+  if (s < 3600) return Math.floor(s / 60) + " 分 " + (s % 60) + " 秒";
+  return Math.floor(s / 3600) + " 小时 " + Math.round((s % 3600) / 60) + " 分";
+}
+
+function renderXfers() {
+  const items = [...state.xfers.values()].sort((a, b) => b.started - a.started).slice(0, 30);
+  const active = items.filter((t) => XFER_ACTIVE.includes(t.state)).length;
+  $("#xferBtn").textContent = active ? `⇄ 传文件（${active}）` : "⇄ 传文件";
+  if (!$("#xferDialog").open) return;
+  $("#xferList").innerHTML = items.map((t) => {
+    const pct = t.size ? Math.min(100, (t.bytes / t.size) * 100) : 0;
+    const live = XFER_ACTIVE.includes(t.state);
+    const rate = t.rate || t.avg;
+    const bits = [
+      `${fmtBytes(t.bytes)} / ${fmtBytes(t.size)}（${pct.toFixed(1)}%）`,
+      live && rate ? `速率 ${(rate / 1048576).toFixed(2)} MB/s` : (t.state === "done" && t.avg ? `平均 ${(t.avg / 1048576).toFixed(2)} MB/s` : ""),
+      live && t.eta != null ? `预计剩余 ${fmtDur(t.eta)}` : "",
+      t.offsetStart ? `续传自 ${fmtBytes(t.offsetStart)}（偏移 ${t.offsetStart}）` : "",
+    ].filter(Boolean);
+    const btns = live ? `<button class="ghost small" data-xcancel="${esc(t.id)}">取消</button>`
+      : (t.state !== "done" ? `<button class="ghost small" data-xretry="${esc(t.id)}" title="同一个文件再发一次，会从断点续传">重新发起（续传）</button>` : "");
+    return `<div class="xfer-item ${esc(t.state)}">
+      <div class="xfer-top"><b>${esc(t.fromLabel)} → ${esc(t.toLabel)}</b><span class="xfer-name">${esc(t.name)}</span>
+        <span class="xfer-state">${esc(t.stateText)}</span></div>
+      <div class="xfer-sub">${esc(t.route)}${t.peer ? " · " + esc(t.peer) : ""} · 编号 ${esc(t.id)}</div>
+      <div class="xfer-bar"><i style="width:${pct}%"></i></div>
+      <div class="xfer-sub">${bits.map(esc).join(" · ")}</div>
+      ${t.state === "done" ? `<div class="xfer-sub ok">✓ SHA256 一致：<code>${esc((t.sha256 || "").slice(0, 16))}…</code> · 存为 ${esc(t.dest)}</div>` : ""}
+      ${t.error ? `<div class="xfer-sub err">${esc(t.error)}</div>` : ""}
+      ${(t.notes || []).length ? `<details class="xfer-notes"><summary>过程</summary>${t.notes.map((n) => `<div>${esc(n)}</div>`).join("")}</details>` : ""}
+      <div class="xfer-actions">${btns}</div></div>`;
+  }).join("") || `<p class="hint">还没有传输记录</p>`;
+}
+
+async function openXfer() {
+  try {
+    const r = await api("/api/xfer");
+    state.xferNodes = r.nodes;
+    for (const t of r.transfers) state.xfers.set(t.id, t);
+  } catch (e) { return toast(e.message, true); }
+  const nodes = state.xferNodes;
+  const items = nodes.map((n) => ({ id: n.id, label: n.label + (n.ok ? "" : "（不支持文件互传）") }));
+  const okIds = nodes.filter((n) => n.ok).map((n) => n.id);
+  fillSelect($("#xferFrom"), items, localStorage.getItem("center.xferFrom") || okIds[0] || "");
+  fillSelect($("#xferTo"), items, localStorage.getItem("center.xferTo") || okIds[1] || "");
+  for (const sel of ["#xferFrom", "#xferTo"]) [...$(sel).options].forEach((o) => (o.disabled = !okIds.includes(o.value)));
+  const bad = nodes.filter((n) => !n.ok);
+  const winNoRule = nodes.filter((n) => n.ok && n.os === "windows" && n.fwRule === false);
+  $("#xferHint").innerHTML = [
+    bad.length ? "不支持：" + bad.map((n) => esc(n.reason)).join("；") : "",
+    winNoRule.length ? winNoRule.map((n) => `「${esc(n.label)}」没有加 Windows 防火墙入站规则：它当接收方时会自动改用反向连接；规则见 docs/file-transfer.md`).join("；") : "",
+  ].filter(Boolean).join("<br>");
+  $("#xferError").textContent = "";
+  $("#xferDialog").showModal();
+  renderXfers();
+}
+
+async function startXfer(body) {
+  $("#xferError").textContent = "";
+  try {
+    const t = await api("/api/xfer/start", body);
+    state.xfers.set(t.id, t);
+    renderXfers();
+    return true;
+  } catch (e) { $("#xferError").textContent = e.message; return false; }
+}
+
+$("#xferBtn").addEventListener("click", openXfer);
+$("#xferClose").addEventListener("click", () => $("#xferDialog").close());
+$("#xferStart").addEventListener("click", async () => {
+  const body = { from: $("#xferFrom").value, to: $("#xferTo").value, path: $("#xferPath").value.trim(), destDir: $("#xferDest").value.trim() };
+  if (!body.path) return ($("#xferError").textContent = "写一下源文件的完整路径");
+  if (body.from === body.to) return ($("#xferError").textContent = "源和目标是同一台电脑");
+  localStorage.setItem("center.xferFrom", body.from);
+  localStorage.setItem("center.xferTo", body.to);
+  if (await startXfer(body)) $("#xferPath").value = "";
+});
+$("#xferList").addEventListener("click", async (e) => {
+  const c = e.target.closest("[data-xcancel]"), r = e.target.closest("[data-xretry]");
+  if (c) { try { await api("/api/xfer/cancel", { id: c.dataset.xcancel }); } catch (err) { toast(err.message, true); } }
+  if (r) {
+    const t = state.xfers.get(r.dataset.xretry);
+    if (t) startXfer({ from: t.from, to: t.to, path: t.path, destDir: t.destDir });
+  }
+});
+
+// ------------------------------------------------------------------ markdown documents
+// Paths to .md files in messages, plans and tool calls are links; this viewer fetches the file from the
+// computer the session runs on (through the gateway when there is one) and renders it.
+const doc = { node: "", path: "", text: "", raw: false, history: [] };
+
+function docButtons(text) {
+  const docs = [];
+  MD.render(String(text || "").split("\n").slice(0, 6).join("\n"), { docs });
+  return docs.slice(0, 3).map((p) => `<a href="#" class="doc-link doc-btn" data-doc="${esc(p)}" title="打开文档 ${esc(p)}">📄 ${esc(p.split(/[\\/]/).pop())}</a>`).join("");
+}
+
+function docNodeOptions(selected) {
+  const nodes = (state.config?.nodes || []).filter((n) => n.id !== undefined);
+  const sel = $("#docNode");
+  sel.hidden = !multi();
+  sel.innerHTML = nodes.map((n) => `<option value="${esc(n.id)}"${n.online === false ? " disabled" : ""}>${esc(n.label || n.id)}</option>`).join("");
+  sel.value = selected || (nodes.find((n) => n.online !== false) || nodes[0] || {}).id || "";
+}
+
+// Where a link should be read from: the open document's directory, else the selected session's working dir.
+function docContext(el) {
+  if (el && el.closest("#docBody") && doc.path) return { node: doc.node, base: MD.dirname(doc.path) };
+  const shown = el && el.closest("[data-doc-base]");          // a document the brain showed in its chat
+  if (shown) return { node: shown.dataset.docNode, base: shown.dataset.docBase };
+  const s = state.sessions.get(state.selected);
+  const real = s && !isBrain(s) && nodeInfo(s.node || "");
+  return { node: real ? s.node || "" : $("#docNode").value || "", base: real ? s.cwd || "" : "" };
+}
+
+async function openDoc(path, ctx, push = true) {
+  const full = MD.resolve(ctx.base, path);
+  const dlg = $("#docDialog");
+  if (!dlg.open) { doc.history = []; dlg.showModal(); }
+  else if (push && doc.path) doc.history.push({ node: doc.node, path: doc.path });
+  docNodeOptions(ctx.node);
+  $("#docBack").hidden = !doc.history.length;
+  $("#docPathInput").value = full;
+  $("#docName").textContent = full.split(/[\\/]/).pop() || full;
+  $("#docMeta").textContent = "读取中…";
+  $("#docBody").innerHTML = "";
+  if (!/^(\/|~|[A-Za-z]:[\\/]|\\\\)/.test(full)) {
+    $("#docMeta").textContent = "";
+    $("#docBody").innerHTML = `<p class="form-error">要写完整路径（以 / 、~ 或盘符开头）：${esc(full)}</p>`;
+    return;
+  }
+  doc.node = $("#docNode").value || ctx.node || "";
+  try {
+    const q = `/api/doc?path=${encodeURIComponent(full)}` + (multi() ? `&node=${encodeURIComponent(doc.node)}` : "");
+    const r = await api(q);
+    if ((r.path || full) !== doc.path) doc.raw = false;
+    Object.assign(doc, { path: r.path || full, text: r.text || "" });
+    $("#docName").textContent = r.name || full;
+    const where = multi() ? (nodeInfo(doc.node)?.label || doc.node) + " · " : "";
+    $("#docMeta").textContent = `${where}${shortPath(doc.path, doc.node)} · ${r.size < 1024 ? r.size + " 字节" : (r.size / 1024).toFixed(1) + " KB"}`;
+    $("#docPathInput").value = doc.path;
+    renderDoc();
+  } catch (e) {
+    doc.text = "";
+    $("#docMeta").textContent = "";
+    $("#docBody").innerHTML = `<p class="form-error">${esc(e.message)}</p>`;
+  }
+}
+
+function renderDoc() {
+  const markdown = MD.isDoc(doc.path) && !doc.raw;
+  $("#docRaw").textContent = doc.raw ? "渲染" : "源码";
+  $("#docRaw").hidden = !MD.isDoc(doc.path);
+  $("#docBody").classList.toggle("raw", !markdown);
+  $("#docBody").innerHTML = markdown ? md(doc.text, { breaks: false }) : `<pre><code>${esc(doc.text)}</code></pre>`;
+  $("#docBody").scrollTop = 0;
+}
+
+document.addEventListener("click", (e) => {
+  const a = e.target.closest("a.doc-link");
+  if (!a) return;
+  e.preventDefault();
+  e.stopPropagation();
+  openDoc(a.dataset.doc, docContext(a));
+}, true);
+
+$("#docBtn").addEventListener("click", () => {
+  const ctx = docContext(null);
+  $("#docDialog").showModal();
+  doc.history = [];
+  docNodeOptions(ctx.node);
+  $("#docBack").hidden = true;
+  $("#docName").textContent = "打开文档";
+  $("#docMeta").textContent = "";
+  $("#docBody").innerHTML = `<p class="hint">输入 .md 文件的完整路径（也可以是其他文本文件），回车打开。消息里出现的 .md 路径可以直接点开。只能看这台电脑允许远程访问的目录。</p>`;
+  const inp = $("#docPathInput");
+  inp.value = ctx.base ? ctx.base.replace(/[\\/]$/, "") + (ctx.base.includes("\\") && !ctx.base.includes("/") ? "\\" : "/") : "";
+  inp.focus();
+});
+$("#docOpenForm").addEventListener("submit", (e) => {
+  e.preventDefault();
+  const p = $("#docPathInput").value.trim();
+  if (p) openDoc(p, { node: $("#docNode").value, base: "" });
+});
+$("#docNode").addEventListener("change", () => { if (doc.path) openDoc(doc.path, { node: $("#docNode").value, base: "" }, false); });
+$("#docRaw").addEventListener("click", () => { doc.raw = !doc.raw; renderDoc(); });
+$("#docCopy").addEventListener("click", async () => {
+  try { await navigator.clipboard.writeText(doc.text); toast("已复制文档内容"); } catch { toast("复制失败", true); }
+});
+$("#docReload").addEventListener("click", () => doc.path && openDoc(doc.path, { node: doc.node, base: "" }, false));
+$("#docBack").addEventListener("click", () => {
+  const prev = doc.history.pop();
+  if (prev) openDoc(prev.path, { node: prev.node, base: "" }, false);
+});
+$("#docClose").addEventListener("click", () => $("#docDialog").close());

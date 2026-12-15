@@ -23,7 +23,7 @@ page { height: 100%; overflow: hidden; }
 .msg { margin: 10px 12px 0; line-height: 1.6; word-wrap: break-word; word-break: break-word; }
 .who { font-size: 11px; color: var(--faint); margin-bottom: 3px; }
 .msg.user { margin-left: 15%; display: flex; flex-direction: column; align-items: flex-end; }
-.msg.user .bubble { background: #233150; border-radius: 12px 12px 3px 12px; padding: 8px 12px; white-space: pre-wrap; }
+.msg.user .bubble { background: #233150; border-radius: 12px 12px 3px 12px; padding: 8px 12px; }
 .msg.assistant .bubble { background: var(--panel); border: 1px solid var(--line); border-radius: 12px 12px 12px 3px; padding: 9px 12px; font-size: 14.5px; }
 .msg.streaming .bubble { border-color: #2f3a52; }
 .caret { color: var(--busy); animation: blink 1s steps(2) infinite; }
@@ -89,3 +89,8 @@ page { height: 100%; overflow: hidden; }
 .pickers { display: flex; gap: 6px; margin-top: 8px; }
 .pick { font-size: 12px; color: var(--muted); border: 1px solid var(--line); border-radius: 7px; padding: 3px 8px; max-width: 120px; }
 .pick.full { color: var(--waiting); }
+
+.doc-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 5px; }
+.msg.user .doc-chips { justify-content: flex-end; }
+.doc-chip { font-size: 12px; color: var(--accent); border: 1px solid var(--line); border-radius: 999px; padding: 2px 10px; max-width: 70vw; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.doc-chip.small { font-size: 11px; padding: 0 8px; flex: none; max-width: 30vw; }

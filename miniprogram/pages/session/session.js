@@ -157,18 +157,24 @@ Page({
     const id = "m" + this.nid++;
     this.raw[id] = m.text;
     const role = m.role;
-    if (role === "tool") return { id, t: "tool", name: "⚙ " + (m.name || "tool"), desc: firstLine(m.text), body: U.clip(m.text, 4000), out: "", time: U.clock(m.ts), open: false, done: false, err: false };
+    const s = store.sessions.get(this.key);
+    const where = m.doc ? { docNode: m.doc.node || "", docBase: U.MD.dirname(m.doc.path || "") }
+      : { docNode: (s && !isBrain(s) && s.node) || "", docBase: (s && !isBrain(s) && s.cwd) || "" };
+    if (role === "tool") return Object.assign({ id, t: "tool", name: "⚙ " + (m.name || "tool"), desc: firstLine(m.text), body: U.clip(m.text, 4000), out: "", time: U.clock(m.ts), open: false, done: false, err: false,
+      docs: U.docChips(String(m.text || "").split("\n").slice(0, 6).join("\n"), 2) }, where);
     if (role === "result") return { id, t: "tool", name: "↳ 输出", desc: firstLine(m.text), body: U.clip(m.text, 4000), out: "", time: "", open: false, done: true, err: Boolean(m.error) };
     if (role === "system") return { id, t: "sys", text: m.text };
     if (role === "meta") return { id, t: "meta", text: m.text };
     if (role === "error") return { id, t: "err", text: m.text };
-    const s = store.sessions.get(this.key);
     const who = role === "user" ? "你" : (m.who || U.AGENT[s && s.agent] || "AI");
-    return {
+    const docs = [];
+    const html = U.md(m.text, { docs });
+    return Object.assign({
       id, t: "msg", role: role === "user" ? "user" : "assistant",
       who: `${who}${m.via ? " · " + m.via : ""} · ${U.clock(m.ts)}`,
-      html: role === "user" ? "" : U.md(m.text), text: role === "user" ? m.text : "",
-    };
+      html, text: html ? "" : m.text,
+      docs: docs.slice(0, 4).map((p) => ({ path: p, name: p.split(/[\\/]/).pop() })),
+    }, where);
   },
 
   append(msgs) {
@@ -220,6 +226,13 @@ Page({
     if (!it) return;
     it.open = !it.open;
     this.setData({ [`items[${i}].open`]: it.open });
+  },
+
+  // a .md path in a message: open it on the session's computer, relative to its folder
+  openDoc(e) {
+    const d = e.currentTarget.dataset;
+    const path = U.MD.resolve(d.base || "", d.path || "");
+    wx.navigateTo({ url: "/pages/doc/doc?" + api.query({ node: d.node || "", path }) });
   },
 
   copy(e) {
@@ -558,6 +571,8 @@ Page({
         }]);
       }
     }
+    acts.push(["看文档（Markdown）", () => wx.navigateTo({ url: "/pages/doc/doc?" + api.query({
+      node: isBrain(s) ? "" : s.node || "", path: "", base: isBrain(s) ? "" : s.cwd || "" }) })]);
     acts.push(["刷新", () => this.load()]);
     wx.showActionSheet({ itemList: acts.map((a) => a[0]), success: ({ tapIndex }) => acts[tapIndex][1]() });
   },

@@ -45,6 +45,7 @@ BACKLOG_MAX = 40
 PROTOCOL = "2.4.10"               # revision of the official channel this implements
 BOT_AGENT = "AgentCenter/1.0"
 STALE_TOKEN = -14
+STALE_STATE = "登录失效"
 LOGIN_TTL = 480
 
 
@@ -109,6 +110,18 @@ class ClawBot:
         threading.Thread(target=self._sender, daemon=True, name="clawbot-send").start()
         if self.cfg.get("token"):
             self._start_poll()
+
+    @property
+    def connected(self) -> bool:
+        """Logged in and able to send. A token WeChat has expired (-14) stays stored but is not usable."""
+        return bool(self.cfg.get("token") and self.cfg.get("owner")) and self.state != STALE_STATE
+
+    def _stale(self):
+        """WeChat said the login is gone: stop using it until you scan the QR code again."""
+        if self.state != STALE_STATE:
+            self.state, self.error = STALE_STATE, "微信登录已失效，请在网页上重新扫码连接"
+            print("[ClawBot] 令牌失效，需要重新扫码")
+            self.brain._show("system", "微信 ClawBot 登录已失效，请在网页「微信」里重新扫码")
 
     # ---- HTTP -----------------------------------------------------------------
     def _headers(self, token: str | None) -> dict:
@@ -266,9 +279,7 @@ class ClawBot:
                 return
             code = r.get("errcode") or r.get("ret") or 0
             if code == STALE_TOKEN:
-                self.state, self.error = "登录失效", "微信登录已失效，请在网页上重新扫码连接"
-                print("[ClawBot] 令牌失效，需要重新扫码")
-                self.brain._show("system", "微信 ClawBot 登录已失效，请在网页「微信」里重新扫码")
+                self._stale()
                 return
             if code:
                 fails += 1
@@ -405,7 +416,7 @@ class ClawBot:
 
     # ---- sending --------------------------------------------------------------------
     def _on_brain(self, role: str, text: str, via: str):
-        if via in ("wechat", "event") and self.cfg.get("token") and self.cfg.get("owner"):
+        if via in ("wechat", "event") and self.connected:
             self.out.put(plain(text) if role == "assistant" else "⚠ " + plain(text))
 
     def _send_item(self, item: dict) -> int:
@@ -414,6 +425,9 @@ class ClawBot:
             "message_type": 2, "message_state": 2, "item_list": [item],
             "context_token": self.sync.get("ctx") or None}}, token=self.cfg.get("token"))
         code = r.get("errcode") or r.get("ret") or 0
+        if code == STALE_TOKEN:
+            self._stale()
+            raise RuntimeError("微信登录已失效，需要在网页「微信」里重新扫码")
         if code and code != QUOTA_FULL:
             raise RuntimeError(f"{code} {r.get('errmsg', '')}")
         if not code:
@@ -450,8 +464,8 @@ class ClawBot:
 
     def send_file(self, name: str, data: bytes, caption: str = ""):
         """Encrypt, upload to the WeChat CDN and send as a picture (images) or a file (everything else)."""
-        if not (self.cfg.get("token") and self.cfg.get("owner")):
-            raise ValueError("微信 ClawBot 没有连接")
+        if not self.connected:
+            raise ValueError("微信登录已失效，需要在网页「微信」里重新扫码" if self.state == STALE_STATE else "微信 ClawBot 没有连接")
         if len(data) > MAX_MEDIA:
             raise ValueError("文件太大（上限 25 MB）")
         lower = name.lower()
@@ -467,7 +481,10 @@ class ClawBot:
             f"{self.cdn}/upload?encrypted_query_param={urllib.request.quote(up['upload_param'])}&filekey={filekey}"
             if up.get("upload_param") else "")
         if not url:
-            raise RuntimeError(f"拿不到上传地址：{up.get('errcode') or up.get('ret')} {up.get('errmsg', '')}")
+            if (up.get("errcode") or up.get("ret")) == STALE_TOKEN:
+                self._stale()
+                raise RuntimeError("微信登录已失效，需要在网页「微信」里重新扫码")
+            raise RuntimeError(f"微信拿不到上传地址：{up.get('errcode') or up.get('ret')} {up.get('errmsg', '')}")
         cipher = aes_ecb(data, key, decrypt=False)
         for attempt in range(3):
             try:
@@ -496,7 +513,7 @@ class ClawBot:
     def _sender(self):
         while True:
             text = self.out.get()
-            if not (self.cfg.get("token") and self.cfg.get("owner")):
+            if not self.connected:
                 continue
             try:
                 self.send(text)

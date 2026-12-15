@@ -21,6 +21,7 @@ echo "已安装 AI 中控台 $("$BIN" --version | sed 's/.* //') 到 $DEST"
 case ":$PATH:" in *":$HOME/.local/bin:"*) ;; *) echo "注意：$HOME/.local/bin 不在 PATH 里，下面的命令请写全路径。";; esac
 cat <<MSG
 
+  桌面图标：    启动后台服务并打开页面
   前台运行：    agent-center --open
   后台常驻：    systemctl --user enable --now agent-center
   已在后台跑：  升级后执行 systemctl --user restart agent-center

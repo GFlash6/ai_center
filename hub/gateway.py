@@ -20,6 +20,7 @@ from http.server import ThreadingHTTPServer
 from urllib.parse import urlparse
 
 from . import ws
+from .api import doc_text
 from .drivers import HUB_COMMANDS, MODES
 from .server import GET_API, POST_API, WEB_DIR, BaseHandler
 
@@ -118,6 +119,8 @@ class Gateway:
         except (OSError, ValueError):
             self.web_sessions = {}
         threading.Thread(target=self._pinger, daemon=True, name="pinger").start()
+        from .xferhub import XferHub
+        self.xfer = XferHub(self, data_dir)     # direct file transfer: signalling only
 
     # ---- browsers -------------------------------------------------------
     def subscribe(self) -> queue.Queue:
@@ -149,7 +152,7 @@ class Gateway:
     def nodes_public(self) -> list[dict]:
         out = []
         for n in self.nodes.values():
-            info = {k: n.info.get(k) for k in ("os", "agents", "cwds", "home", "allowDirs", "maxMode")}
+            info = {k: n.info.get(k) for k in ("os", "agents", "cwds", "home", "allowDirs", "maxMode", "version", "xfer")}
             out.append(dict(info, id=n.id, label=n.label, online=n.online, agents=info["agents"] or {}, cwds=info["cwds"] or []))
         return out
 
@@ -230,6 +233,8 @@ class Gateway:
             self.publish(ev, dict(d, key=pre(d.get("key", ""))))
         elif ev == "redirect":
             self.publish(ev, dict(d, **{k: pre(d[k]) for k in ("from", "to") if d.get(k)}))
+        elif ev == "xfer":
+            self.xfer.on_event(node, d)
 
     def _pinger(self):
         while True:
@@ -284,6 +289,15 @@ class Gateway:
             return fs.login_status()
         if method == "options":
             return self._node(p.get("node", "")).call("options", {"agent": p.get("agent", "")})
+        if method == "xfer_list":
+            return self.xfer.list()
+        if method == "xfer_start":
+            return self.xfer.start(p.get("from", ""), p.get("to", ""), p.get("path", ""), p.get("destDir", ""),
+                                   p.get("_who") or "web", p.get("debug") if isinstance(p.get("debug"), dict) else None)
+        if method == "xfer_cancel":
+            return self.xfer.cancel(p.get("id", ""))
+        if method == "doc":
+            return self.read_doc(p.get("node", ""), p.get("path", ""))
         if method in ("task", "upload", "read_file"):
             node = self._node(p.pop("node", ""))
             r = node.call(method, p)
@@ -299,6 +313,17 @@ class Gateway:
         if r.get("key"):
             r["key"] = f"{node.id}/{r['key']}"
         return r
+
+    def read_doc(self, node_id: str, path: str) -> dict:
+        """A text document from a computer, for the markdown viewer and the brain's show_doc.
+        Computers older than 2.2 have no "doc" call: read the file whole and decode it here."""
+        node = self._node(node_id)
+        try:
+            return node.call("doc", {"path": path})
+        except ValueError as e:
+            if "版本太旧" not in str(e):
+                raise
+        return doc_text(node.call("read_file", {"path": path}))
 
     def _brain_call(self, method: str, p: dict) -> dict:
         if not self.brain:
@@ -461,6 +486,8 @@ def make_handler(gw: Gateway):
                 if sock:
                     self._ws_events(sock, self._query().get("t", ""))
                 return
+            if path == "/api/xfer":
+                return self._run(gw.call, "xfer_list", {})
             if path in GET_API:
                 return self._run(gw.call, GET_API[path], self._query())
             if path == "/api/clawbot":
@@ -498,6 +525,9 @@ def make_handler(gw: Gateway):
                 return self._run(gw.call, "clawbot_" + path.rsplit("/", 1)[1], body)
             if path in ("/api/feishu/login", "/api/feishu/logout"):
                 return self._run(gw.call, "feishu_" + path.rsplit("/", 1)[1], body)
+            if path in ("/api/xfer/start", "/api/xfer/cancel"):
+                body["_who"] = f"网页 {self.client_address[0]}"
+                return self._run(gw.call, "xfer_" + path.rsplit("/", 1)[1], body)
             return self._error("not found", 404)
 
     return Handler

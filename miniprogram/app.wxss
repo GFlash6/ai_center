@@ -76,3 +76,13 @@ view, text, input, textarea, button, scroll-view { box-sizing: border-box; }
 .md-table { border-collapse: collapse; margin: 6px 0; font-size: 12px; }
 .md-td { border: 1px solid var(--line); padding: 3px 6px; }
 .md-a { color: var(--accent); }
+.md-doc { color: var(--accent); text-decoration: underline; }
+.md-img { color: var(--muted); }
+.md-li { margin: 2px 0; }
+.md-quote { margin: 6px 0; padding: 2px 10px; border-left: 3px solid var(--line); color: var(--muted); }
+.md-hr { border: 0; border-top: 1px solid var(--line); margin: 10px 0; height: 0; }
+.md-lang { font-size: 10px; color: var(--faint); text-align: right; margin-bottom: 2px; }
+.md-task { color: var(--muted); }
+.md-h1 { font-size: 1.3em; }
+.md-h2 { font-size: 1.18em; }
+.md-h3 { font-size: 1.08em; }

@@ -3,6 +3,7 @@
     "pages/index/index",
     "pages/session/session",
     "pages/task/task",
+    "pages/doc/doc",
     "pages/login/login"
   ],
   "window": {

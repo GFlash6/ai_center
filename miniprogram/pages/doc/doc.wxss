@@ -1,0 +1,16 @@
+page { height: 100%; overflow: hidden; }
+.page { height: 100vh; display: flex; flex-direction: column; }
+.bar { display: flex; align-items: center; gap: 8px; padding: 8px 12px; background: var(--panel); border-bottom: 1px solid var(--line); flex: none; }
+.node { font-size: 12.5px; color: var(--muted); white-space: nowrap; }
+.path { flex: 1; min-width: 0; font-size: 13px; font-family: Menlo, Consolas, monospace; background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 4px 8px; height: 30px; }
+.btn { font-size: 13px; color: var(--accent); border: 1px solid var(--line); border-radius: 6px; padding: 3px 10px; flex: none; }
+.btn.small { font-size: 12px; padding: 1px 8px; }
+.tools { display: flex; align-items: center; gap: 6px; padding: 6px 12px; border-bottom: 1px solid var(--line); flex: none; }
+.meta { flex: 1; min-width: 0; font-size: 11px; color: var(--faint); }
+.body { flex: 1; height: 0; }
+.pad { padding: 16px; display: block; }
+.center { text-align: center; padding: 24px; display: block; }
+.doc { padding: 12px 14px 40px; font-size: 14.5px; line-height: 1.65; word-wrap: break-word; word-break: break-word; }
+.raw { font-family: Menlo, Consolas, monospace; font-size: 12px; white-space: pre-wrap; word-break: break-all; }
+.links { margin-top: 20px; border-top: 1px solid var(--line); padding-top: 10px; }
+.link { color: var(--accent); font-size: 13px; padding: 5px 0; word-break: break-all; }

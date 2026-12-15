@@ -27,7 +27,7 @@ PBS_SHA_aarch64=21f1164afe6e7c5908b46d4b0759bb6dc7d7bb89fb8f1e5bbcdddfd9cd3adb35
 WIN_SHA=52b9775fe08eb7344068fb2ea161482cd78fdccbbe921603271cd60aaaec5964
 
 # 节点用到的模块。网关专用的 gateway / brain / clawbot / wechat 不放进来。
-NODE_MODULES="__init__ api drivers model rpc server sources uplink ws"
+NODE_MODULES="__init__ api drivers filexfer model rpc server sources uplink ws"
 
 fetch() {  # url sha256 -> 缓存里的文件路径
   local url=$1 sha=$2 file="$CACHE/${1##*/}"

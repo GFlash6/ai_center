@@ -37,6 +37,7 @@ ALLOW = {"/允许", "/allow", "/y"}
 DENY = {"/拒绝", "/deny", "/n"}
 STATUS = {"/状态", "/status"}
 HELP = {"/帮助", "/help", "/?"}
+DOC = {"/看", "/文档", "/doc"}
 REMIND_IDLE = 3600
 EXIT_IDLE = 12 * 3600
 ROUNDS = 10
@@ -51,6 +52,7 @@ HELP_TEXT = """直连模式：绕过大脑，直接和某个会话对话。
 /历史 — 再看一遍最近 10 轮
 /停 — 打断（直连时打断那个 Agent，平时打断大脑）
 /允许 [序号]、/拒绝 [序号] [理由] — 答复直连会话的权限确认
+/看 路径 — 显示一个 Markdown 文档（直连时相对路径按会话目录算；不在直连时交给大脑去找）
 /状态 — 现在在哪个模式"""
 
 
@@ -159,11 +161,29 @@ class Direct:
             self._call("interrupt", {"key": self.state["key"]}, via, "已打断。")
         elif first in ALLOW or first in DENY:
             self._respond(first in ALLOW, rest, via)
+        elif first in DOC:
+            self._doc(rest, via)
         elif t.startswith("/"):
             self._say(f"直连时 / 开头的消息由中控处理，不会发给 Agent。\n{HELP_TEXT}", via)
         else:
             self._forward(t, via)
         return True
+
+    def _doc(self, path: str, via: str):
+        """/看 path: a document from the connected session's computer; relative paths start at its folder."""
+        if not path:
+            return self._say("用法：/看 路径，比如 /看 README.md 或 /看 ~/project/docs/设计.md", via)
+        key = self.state["key"]
+        s = self._session(key) or {}
+        path = path.strip().strip("`'\"“”")
+        cwd = s.get("cwd") or ""
+        if cwd and not re.match(r"^(/|~|[A-Za-z]:[\\/]|\\\\)", path):
+            sep = "\\" if "\\" in cwd and "/" not in cwd else "/"
+            path = cwd.rstrip("/\\") + sep + path
+        try:
+            self.brain.show_doc(key.split("/", 1)[0], path, via)
+        except (ValueError, TimeoutError) as e:
+            self._say(f"打不开文档：{e}", via)
 
     def _show_user(self, text: str, via: str, forwarded: bool = False):
         tag = {"wechat": "微信", "feishu": "飞书"}.get(via, "")

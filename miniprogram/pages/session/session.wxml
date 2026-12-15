@@ -24,11 +24,17 @@
           <rich-text wx:if="{{item.html}}" nodes="{{item.html}}" user-select></rich-text>
           <text wx:else user-select>{{item.text}}</text>
         </view>
+        <view wx:if="{{item.docs.length}}" class="doc-chips">
+          <view wx:for="{{item.docs}}" wx:key="path" wx:for-item="d" class="doc-chip" hover-class="btn-hover"
+                data-path="{{d.path}}" data-node="{{item.docNode}}" data-base="{{item.docBase}}" catchtap="openDoc">📄 {{d.name}}</view>
+        </view>
       </view>
       <view wx:elif="{{item.t === 'tool'}}" class="tool {{item.err ? 'err' : ''}}" hidden="{{!showTools}}">
         <view class="tool-sum" data-i="{{index}}" bindtap="toggleTool">
           <text class="tool-name">{{item.name}}</text>
           <text class="tool-desc ellipsis">{{item.desc}}</text>
+          <view wx:for="{{item.docs}}" wx:key="path" wx:for-item="d" class="doc-chip small" hover-class="btn-hover"
+                data-path="{{d.path}}" data-node="{{item.docNode}}" data-base="{{item.docBase}}" catchtap="openDoc">📄 {{d.name}}</view>
           <text class="time">{{item.time}}</text>
         </view>
         <view wx:if="{{item.open}}" class="tool-body" data-id="{{item.id}}" bindlongpress="copy">

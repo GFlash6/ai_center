@@ -13,12 +13,33 @@ import platform
 import re
 import socket
 
+from . import __version__
 from .drivers import DEFAULT_MODE, HUB_COMMANDS, MODE_ALIASES, MODES, Drivers
+from .filexfer import Transfers
 from .model import Store
 from .sources import Watcher
 
 MODE_RANK = {m: i for i, m in enumerate(MODES)}     # readonly < ask < auto < full
 MAX_READ = 25 * 1024 * 1024
+MAX_DOC = 2 * 1024 * 1024          # documents shown in the page (markdown viewer)
+
+
+def doc_text(r: dict) -> dict:
+    """A read_file result as text for the document viewer: UTF-8 (or GB18030, common on Chinese Windows)."""
+    if r.get("size", 0) > MAX_DOC:
+        raise ValueError(f"文档太大（{r['size'] / 1048576:.1f} MB，网页里最多看 2 MB）：{r.get('path', '')}")
+    data = base64.b64decode(r.get("data") or "")
+    if b"\0" in data[:8192]:
+        raise ValueError(f"这不是文本文件：{r.get('path', '')}")
+    for enc in ("utf-8-sig", "gb18030"):
+        try:
+            text = data.decode(enc)
+            break
+        except UnicodeDecodeError:
+            continue
+    else:
+        text = data.decode("utf-8", errors="replace")
+    return {"name": r.get("name", ""), "path": r.get("path", ""), "size": r.get("size", len(data)), "text": text}
 # Never sent off the computer, even from an allowed directory.
 SECRET_PARTS = re.compile(r"^(\.ssh|\.gnupg|\.aws|\.kube|\.docker|\.password-store|\.env(\..*)?|id_(rsa|dsa|ecdsa|ed25519)(\.pub)?|"
                           r".*\.(pem|key|p12|pfx|keystore|kdbx)|credentials.*|secrets?(\..*)?|\.netrc|\.npmrc|\.pypirc|config\.json)$", re.I)
@@ -34,6 +55,7 @@ class Api:
         self.max_mode = up.get("max_mode") or "full"
         if self.max_mode not in MODES:
             raise SystemExit(f"uplink.max_mode 只能是 {'/'.join(MODES)}")
+        self.xfer = Transfers(self, os.path.dirname(drivers.upload_dir))     # direct file transfer (IPv6)
 
     # ---- node description ----------------------------------------------
     def node_info(self, remote: bool = False) -> dict:
@@ -47,7 +69,7 @@ class Api:
         info = {"label": self.label, "os": platform.system().lower(), "agents": self.drivers.available(),
                 "cwds": cwds, "home": os.path.expanduser("~")}
         if remote:
-            info.update(allowDirs=self.allow_dirs, maxMode=self.max_mode)
+            info.update(allowDirs=self.allow_dirs, maxMode=self.max_mode, version=__version__, xfer=self.xfer.info())
         return info
 
     # ---- policy for calls from a gateway ---------------------------------
@@ -71,18 +93,25 @@ class Api:
             raise ValueError("会话不存在")
         self._check_dir(cwd)
 
-    def _read_file(self, path: str) -> dict:
-        """A file for the gateway to pass on (e.g. to your WeChat): allowed directories only, no secrets."""
-        real = os.path.realpath(os.path.expanduser(path or ""))
-        self._check_dir(real)
-        rel = os.path.relpath(real, next(d for d in self.allow_dirs if real == d or real.startswith(d.rstrip(os.sep) + os.sep)))
+    def _read_file(self, path: str, limit: int = MAX_READ, remote: bool = True) -> dict:
+        """A file for the gateway to pass on (e.g. to your WeChat): allowed directories only, no secrets.
+        remote=False (this computer's own page): any directory, still no secrets."""
+        full = os.path.expanduser((path or "").strip())
+        if not os.path.isabs(full):
+            raise ValueError(f"要写完整路径：{path}")
+        real = os.path.realpath(full)
+        if remote:
+            self._check_dir(real)
+            rel = os.path.relpath(real, next(d for d in self.allow_dirs if real == d or real.startswith(d.rstrip(os.sep) + os.sep)))
+        else:
+            rel = real
         if any(SECRET_PARTS.match(part) for part in re.split(r"[\\/]", rel)):
             raise ValueError(f"这个文件看起来是密钥或配置，不允许远程取走：{path}")
         if not os.path.isfile(real):
             raise ValueError(f"文件不存在：{path}")
         size = os.path.getsize(real)
-        if size > MAX_READ:
-            raise ValueError(f"文件太大（{size // 1048576} MB，上限 25 MB）：{path}")
+        if size > limit:
+            raise ValueError(f"文件太大（{size / 1048576:.1f} MB，上限 {limit // 1048576} MB）：{path}")
         with open(real, "rb") as f:
             data = f.read()
         return {"name": os.path.basename(real), "size": size, "path": real,
@@ -129,7 +158,25 @@ class Api:
         if method == "upload":
             return d.upload(p.get("name", ""), p.get("mime", ""), p.get("data", ""))
         if method == "read_file":
-            return self._read_file(p.get("path", ""))
+            return self._read_file(p.get("path", ""), MAX_READ, remote)
+        if method == "doc":
+            return doc_text(self._read_file(p.get("path", ""), MAX_DOC, remote))
+        if method.startswith("xfer_"):
+            if not remote:
+                raise ValueError("文件直传只能经网关发起")
+            x = self.xfer
+            if method == "xfer_info":
+                return x.info()
+            if method == "xfer_stat":
+                return x.stat(p.get("path", ""))
+            if method == "xfer_cert":
+                return x.install_cert(str(p.get("pem", "")))
+            if method == "xfer_listen":
+                return x.listen(p)
+            if method == "xfer_connect":
+                return x.connect(p, p.get("peer") or {})
+            if method == "xfer_cancel":
+                return x.cancel(str(p.get("xid", "")))
 
         key = p.get("key", "")
         if remote:

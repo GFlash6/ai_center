@@ -24,7 +24,7 @@ python3 center.py --port 9000   # 换端口
 
 装好之后：
 
-- **Linux**：`agent-center --open` 在前台运行。想在后台常驻，就执行 `systemctl --user enable --now agent-center`，每个用户执行一次，不要加 sudo。没有桌面、不登录也要一直运行的机器，再执行 `sudo loginctl enable-linger $USER`。升级后执行 `systemctl --user restart agent-center`。
+- **Linux**：点桌面图标「AI 中控台」会启动后台服务，再打开页面，关掉浏览器也不会停。在终端里运行 `agent-center --open` 则是在前台运行。想在后台常驻，就执行 `systemctl --user enable --now agent-center`，每个用户执行一次，不要加 sudo。没有桌面、不登录也要一直运行的机器，再执行 `sudo loginctl enable-linger $USER`。升级后执行 `systemctl --user restart agent-center`。
 - **Windows**：从开始菜单打开「AI 中控台」。运行时有一个最小化的窗口，关掉这个窗口就是退出。安装时可以勾选「登录 Windows 时自动在后台启动」。卸载在「设置 → 应用」里。
 - **配置目录**：安装版不把配置放在程序旁边，而是放在这里：Linux 是 `~/.config/agent-center/`，Windows 是 `%APPDATA%\AgentCenter\`。下文说的 `data/config.json`、`data/ca.crt`，安装版都放到这个目录。启动时第一行会显示配置目录的位置。
 - 用后台服务运行时 PATH 很短，可能找不到装在别处的 `claude`、`codex`。这时在 `config.json` 的 `bins` 里写上它们的完整路径。
@@ -63,6 +63,14 @@ packaging/build.sh linux-arm64        # 只打一种：linux-x64 / linux-arm64 /
 | 斜杠命令 | 中控命令 + Claude 自带的全部命令 | 中控命令 | 中控命令 + Antigravity 自带命令 |
 
 每一轮结束后，对话里会加一行小结：耗时、输入、输出，Claude 还有这一轮的费用。
+
+**Markdown 文档**：
+
+- 对话里你的消息和 Agent 的回复、计划审批，都按 Markdown 显示，支持标题、列表（含嵌套和待办）、表格、引用、代码块、链接。
+- 消息里出现的 `.md` 路径会变成链接，比如 `docs/设计.md`、`/home/me/report.md`。相对路径按会话的工作目录算。工具调用那一行如果写的是 `.md` 文件，右边会多一个「📄 文件名」按钮。
+- 点开后在文档查看器里排版显示。可以切换「源码」、复制、刷新；文档里链到的其他 `.md` 也能接着点开，用「‹」返回。
+- 也可以点会话上方的「📄 看文档」，输入任意路径打开。其他文本文件按原样显示，单个文件最大 2 MB。
+- 本机网页可以看任何目录，但密钥、配置类文件除外。经过网关只能看那台电脑 `allow_dirs` 里的文件。
 
 **中控命令**（输入框里打 `/` 会弹出补全）：
 
@@ -194,6 +202,7 @@ python3 gateway.py brain --off                 # 关闭
 | 列出、读取各电脑的会话 | 批准任何权限请求（只能提醒你去点） |
 | 新开会话、给会话发消息、打断（默认「完全放行」，超不过每台电脑自己的上限） | 超过 `brain.max_mode` 或电脑自己的上限 |
 | 关注会话，完成后汇报 | 发 `/mode`、`/clear` 等命令（只能发 `/compact` `/stop` `/usage`） |
+| 把某台电脑上的 Markdown 文档直接显示给你：网页里排版显示，飞书按 Markdown，微信转成纯文本。文档内容不经过模型 | |
 
 它没有执行命令的工具，所有操作都经过网关，和网页一样受每台电脑本地策略的限制。
 
@@ -212,6 +221,7 @@ cd /opt/center && sudo -u center python3.11 gateway.py clawbot && systemctl rest
 然后在电脑上打开网页，点右上角「微信」→「扫码连接」，用手机微信扫码并确认。不用开端口，也不用申请任何账号。登录失效时，在同一处重新扫码即可。二维码由 VPS 上的 `qrencode` 生成，没装的话会显示成链接。
 
 - 可以打字，也可以发语音（微信会把语音转成文字）。发「停」打断大脑，发「清空」清空它的对话。
+- 微信不显示 Markdown，回复会转成纯文本：标题显示成【标题】，列表显示成 •，表格的每一行变成一行「列名：值」。说"给我看看台式机上的 README.md"，大脑会把文档转成文字发来，太长时只发前 6000 字。
 - **图片和文件**（单个不超过 25 MB）：
   - **从微信发给电脑**：先发截图，再发一句"让台式机上的 Claude 看看这个报错"。大脑会把图片作为附件交给那个 Agent。大脑本身看不到图片内容，只负责转交。收到的附件在网关上保留 7 天。
   - **从电脑发到微信**：比如"把刚生成的报告发我"，大脑会从那台电脑取文件发到微信。图片显示为图片，其他格式显示为文件。只能取那台电脑 `allow_dirs` 里的文件；看起来像密钥或配置的文件（`.ssh`、`.env`、`*.pem`、`*.key`、`config.json` 等）一律不给。
@@ -235,7 +245,7 @@ cd /opt/center && sudo -u center python3.11 gateway.py feishu && systemctl resta
 - **推送规则**：
   - **待确认**和**失败**的通知立刻发。
   - 普通回复在 2 秒内合并成一条；一分钟内发了 12 条以上，合并时间放宽到 10 秒，避免刷屏。
-  - 回复按 Markdown 显示。
+  - 回复按 Markdown 显示。飞书消息不支持标题和表格：标题改成粗体，表格改成对齐的等宽文字块。文档最多显示前 2 万字。
 - **大小限制**：大脑发图片最大 10 MB（更大的按文件发），发文件最大 30 MB。收到的附件和微信一样，上限 25 MB、保留 7 天。
 - **已有自建应用时**：可以不扫码，直接填凭据。
   - 运行 `sudo -u center python3.11 gateway.py feishu --app-id cli_xxx`，会提示输入 App Secret。也可以设置环境变量 `FEISHU_APP_ID` / `FEISHU_APP_SECRET`。
@@ -259,6 +269,7 @@ cd /opt/center && sudo -u center python3.11 gateway.py feishu && systemctl resta
 | `/历史` | 再看一遍最近 10 轮 |
 | `/停` | 直连时打断那个 Agent，平时打断大脑 |
 | `/允许 [序号]`、`/拒绝 [序号] [理由]` | 答复直连会话的权限确认（只对当前直连的会话有效） |
+| `/看 路径`（`/文档` `/doc`） | 显示一个 Markdown 文档。直连时相对路径按会话目录算；不在直连时交给大脑去找是哪台电脑的哪个文件 |
 | `/状态`、`/帮助` | 当前模式；命令说明 |
 
 - 进入后，先给你看最近 10 轮对话，再提示"已进入 电脑 · Agent · 标题"。
@@ -325,6 +336,8 @@ cd /opt/center && sudo -u center python3.11 gateway.py feishu && systemctl resta
 
 只想先试一下：开发者工具「详情 → 本地设置」里勾上「不校验合法域名、web-view（业务域名）、TLS 版本以及 HTTPS 证书」，就能直接连 `https://<VPS公网IP>:8443`。这只在开发者工具里有效，手机上必须按上面配好域名。
 
+消息里的 `.md` 路径会在气泡下方显示成「📄 文件名」按钮，点开是排版好的文档页。也可以从「···」→「看文档」输入路径打开。
+
 小程序里没有：微信 ClawBot 和飞书的扫码连接（用网页）、后台推送（小程序关着时收不到提醒，要推送请用 ClawBot 或飞书）。
 
 ### 常见问题
@@ -365,7 +378,8 @@ hub/brain.py      调度大脑：OpenAI 兼容接口 + 工具调用 + 会话关�
 hub/direct.py     直连模式：模糊匹配进入会话、原样转发、事件转达
 hub/clawbot.py    微信 ClawBot 入口：扫码登录、长轮询收消息、发消息
 hub/wechat.py     微信公众号入口：消息回调 + 客服消息推送
-web/              前端页面（本机和网关共用）
+hub/mdtext.py     Markdown 转换：微信用的纯文本、飞书能显示的子集
+web/              前端页面（本机和网关共用）；web/md.js 是 Markdown 渲染，miniprogram/utils/md.js 是它的副本，两边要一起改
 miniprogram/      微信小程序（连网关；实时事件走 /api/ws）
 deploy/           网关的 systemd 服务
 ```

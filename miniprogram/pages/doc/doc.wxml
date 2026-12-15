@@ -1,0 +1,29 @@
+<view class="page">
+  <view class="bar">
+    <picker wx:if="{{multi && nodes.length > 1}}" range="{{nodeLabels}}" value="{{nodeIndex}}" bindchange="onNode">
+      <view class="node">{{nodeLabels[nodeIndex]}} ▾</view>
+    </picker>
+    <input class="path" value="{{input}}" placeholder="文档的完整路径，比如 ~/project/README.md" placeholder-class="ph"
+           confirm-type="go" bindinput="onInput" bindconfirm="open" />
+    <view class="btn" hover-class="btn-hover" bindtap="open">打开</view>
+  </view>
+  <view wx:if="{{path && !error}}" class="tools">
+    <text class="meta ellipsis">{{meta}}</text>
+    <view wx:if="{{isMd}}" class="btn small" hover-class="btn-hover" bindtap="toggleRaw">{{raw ? '渲染' : '源码'}}</view>
+    <view class="btn small" hover-class="btn-hover" bindtap="copy">复制</view>
+    <view class="btn small" hover-class="btn-hover" bindtap="reload">刷新</view>
+  </view>
+  <scroll-view scroll-y enhanced class="body">
+    <view wx:if="{{loading}}" class="hint center">读取中…</view>
+    <view wx:elif="{{error}}" class="error-text pad">{{error}}</view>
+    <view wx:elif="{{!path}}" class="hint pad">输入 .md 文件的完整路径（也可以是其他文本文件）。会话里出现的 .md 路径会显示成「📄」按钮，点一下就能打开。只能看那台电脑允许远程访问的目录。</view>
+    <view wx:else class="doc">
+      <rich-text wx:if="{{html}}" nodes="{{html}}" user-select></rich-text>
+      <text wx:else class="raw" user-select>{{rawText}}</text>
+      <view wx:if="{{links.length}}" class="links">
+        <view class="hint">文档里提到的其他文档</view>
+        <view wx:for="{{links}}" wx:key="path" class="link" hover-class="btn-hover" data-path="{{item.path}}" bindtap="openLink">📄 {{item.name}}</view>
+      </view>
+    </view>
+  </scroll-view>
+</view>

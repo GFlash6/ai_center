@@ -1,4 +1,4 @@
-// Labels, formatting and a small markdown renderer, shared by the pages. Mirrors web/app.js.
+// Labels, formatting and markdown (utils/md.js), shared by the pages. Mirrors web/app.js.
 
 const STATUS = { waiting: "等待确认", busy: "运行中", failed: "失败", idle: "在线空闲", done: "已结束" };
 const AGENT = { claude: "Claude", codex: "Codex", agy: "Antigravity", brain: "大脑" };
@@ -22,6 +22,7 @@ const BRAIN_COMMANDS = [
   { name: "允许", hint: "[序号]", desc: "直连时：允许它的权限请求" },
   { name: "拒绝", hint: "[序号] [理由]", desc: "直连时：拒绝它的权限请求" },
   { name: "停", hint: "", desc: "打断（直连时打断那个 Agent）" },
+  { name: "看", hint: "路径", desc: "显示一个 Markdown 文档（直连时相对路径按会话目录算）" },
   { name: "状态", hint: "", desc: "现在是大脑还是直连" },
   { name: "清空", hint: "", desc: "清空大脑的对话和关注列表" },
   { name: "帮助", hint: "", desc: "命令说明" },
@@ -66,60 +67,19 @@ function clip(s, n) {
   return s.length > n ? s.slice(0, n) + `\n…（共 ${s.length} 字，已截断）` : s;
 }
 
-// ---- markdown → HTML for <rich-text>. Input is escaped first, so nothing from a transcript becomes markup.
-function esc(s) {
-  // text content only (never attribute values), so quotes can stay as they are
-  return String(s == null ? "" : s).replace(/[&<>]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" }[c]));
+// ---- markdown → HTML for <rich-text>: utils/md.js, a copy of web/md.js. Input is escaped there, so
+// nothing from a transcript or a document becomes markup. opts.docs collects the .md paths it links.
+const MD = require("./md");
+
+function md(text, opts) {
+  return MD.render(text, Object.assign({ mp: true }, opts || {}));
 }
 
-function inline(s) {
-  return s
-    .replace(/`([^`]+)`/g, '<code class="md-code">$1</code>')
-    .replace(/\*\*([^*]+)\*\*/g, "<b>$1</b>")
-    .replace(/\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)/g, '<span class="md-a">$1</span>');
-}
-
-function preBlock(text) {
-  const body = esc(text).replace(/ {2}/g, " &nbsp;").replace(/\t/g, "&nbsp;&nbsp;&nbsp;&nbsp;").replace(/\n/g, "<br>");
-  return `<div class="md-pre">${body}</div>`;
-}
-
-function md(text) {
-  const out = [];
-  String(text || "").split(/```/).forEach((part, i) => {
-    if (i % 2 === 1) { out.push(preBlock(part.replace(/^[\w+-]*\n/, "").replace(/\n$/, ""))); return; }
-    const lines = esc(part).split("\n");
-    let para = [], list = null, table = [];
-    const flushPara = () => { if (para.length) out.push(`<p class="md-p">${inline(para.join("<br>"))}</p>`); para = []; };
-    const flushList = () => {
-      if (list) out.push(`<${list.tag} class="md-list">${list.items.map((x) => `<li>${inline(x)}</li>`).join("")}</${list.tag}>`);
-      list = null;
-    };
-    const flushTable = () => {
-      if (!table.length) return;
-      const rows = table.filter((r) => !/^\|?\s*:?-{2,}/.test(r));
-      out.push('<table class="md-table">' + rows.map((r, ri) => "<tr>" + r.replace(/^\||\|$/g, "").split("|")
-        .map((c) => `<${ri === 0 ? "th" : "td"} class="md-td">${inline(c.trim())}</${ri === 0 ? "th" : "td"}>`).join("") + "</tr>").join("") + "</table>");
-      table = [];
-    };
-    for (const line of lines) {
-      const h = line.match(/^(#{1,4})\s+(.*)/);
-      const ul = line.match(/^\s*[-*]\s+(.*)/);
-      const ol = line.match(/^\s*\d+[.)]\s+(.*)/);
-      if (/^\s*\|.*\|\s*$/.test(line)) { flushPara(); flushList(); table.push(line.trim()); continue; }
-      flushTable();
-      if (h) { flushPara(); flushList(); out.push(`<div class="md-h">${inline(h[2])}</div>`); }
-      else if (ul || ol) {
-        flushPara();
-        const tag = ul ? "ul" : "ol";
-        if (!list || list.tag !== tag) { flushList(); list = { tag, items: [] }; }
-        list.items.push((ul || ol)[1]);
-      } else if (!line.trim()) { flushPara(); flushList(); }
-      else { flushList(); para.push(line); }
-    }
-    flushPara(); flushList(); flushTable();
-  });
-  return out.join("");
+// .md paths mentioned in a message, as chips that open the document page
+function docChips(text, limit) {
+  const docs = [];
+  MD.render(String(text || ""), { mp: true, docs });
+  return docs.slice(0, limit || 4).map((p) => ({ path: p, name: p.split(/[\\/]/).pop() }));
 }
 
 // Model / effort lists come as strings or {id, label}; a current value not in the list is kept.
@@ -139,5 +99,5 @@ function toast(text, err) {
 
 module.exports = {
   STATUS, AGENT, SURFACE, ORDER, MODES, MODE_HINT, BRAIN_COMMANDS, MAX_UPLOAD,
-  ago, clock, tok, shortPath, clip, md, choices, toast,
+  ago, clock, tok, shortPath, clip, md, docChips, MD, choices, toast,
 };
