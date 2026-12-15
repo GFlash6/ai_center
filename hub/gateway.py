@@ -316,12 +316,13 @@ class Gateway:
 
     def read_doc(self, node_id: str, path: str) -> dict:
         """A text document from a computer, for the markdown viewer and the brain's show_doc.
-        Computers older than 2.2 have no "doc" call: read the file whole and decode it here."""
+        Computers older than 2.2 have no "doc" call: read the file whole and decode it here. They answer an
+        unknown call with "版本太旧", or, from a gateway, with "会话不存在" (it gets checked as a session call)."""
         node = self._node(node_id)
         try:
             return node.call("doc", {"path": path})
         except ValueError as e:
-            if "版本太旧" not in str(e):
+            if "版本太旧" not in str(e) and str(e) != "会话不存在":
                 raise
         return doc_text(node.call("read_file", {"path": path}))
 
